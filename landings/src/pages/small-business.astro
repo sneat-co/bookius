@@ -1,0 +1,28 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="Bookius for Small Business — publish a booking page from a Sneat Space">
+  <section class="section">
+    <div class="container narrow">
+      <p class="eyebrow">Small business</p>
+      <h1>Create a Space, publish a booking page, take the first booking.</h1>
+      <p>Bookius is designed to be one of the easiest ways into Sneat: a service provider can create a Small Business Space, define a Consultation or Demo booking type and share a public URL.</p>
+      <div class="flow">
+        <div><strong>1</strong><span>Register the business Space</span></div>
+        <div><strong>2</strong><span>Choose a starter booking type</span></div>
+        <div><strong>3</strong><span>Connect Calendarius availability</span></div>
+        <div><strong>4</strong><span>Share the booking link</span></div>
+      </div>
+      <a class="btn btn-primary" href="/login">Create a Small Business Space</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .narrow { max-width: 820px; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); }
+  .flow { display: grid; gap: var(--space-2); margin: var(--space-4) 0; }
+  .flow div { display: flex; gap: var(--space-2); align-items: center; padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--brand-radius); background: var(--color-surface); }
+  .flow strong { display: inline-flex; width: 2rem; height: 2rem; align-items: center; justify-content: center; border-radius: 50%; background: var(--color-accent); color: #fff; }
+</style>

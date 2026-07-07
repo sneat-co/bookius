@@ -1,0 +1,114 @@
+---
+import "../styles/tokens.css";
+import "../styles/global.css";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+import GoogleAnalytics from "../components/GoogleAnalytics.astro";
+
+// Set Bookius' GA4 Measurement ID from sneat-ops/data/ga-properties.json when
+// the book-online.app property is ready. Until then GA is inert.
+const GA_MEASUREMENT_ID = "G-XXXXXXXXXX";
+
+interface Props {
+  title?: string;
+  description?: string;
+  /** Path-relative OG image, e.g. "/og.png" */
+  image?: string;
+  canonicalBase?: string;
+  siteName?: string;
+  brandHref?: string;
+  brandLabel?: string;
+  brandTld?: string;
+  ctaHref?: string;
+  ctaLabel?: string;
+  appBase?: string;
+  footerDescription?: string;
+  legalText?: string;
+}
+
+const {
+  title = "Bookius — booking infrastructure for every Sneat Space.",
+  description =
+    "Bookius is the generic booking platform for professionals, teams, organisations, communities and small businesses: meetings, services, rooms, facilities, assets and future resource types.",
+  image = "/og.png",
+  canonicalBase,
+  siteName = "Bookius",
+  brandHref = "/",
+  brandLabel = "Bookius",
+  brandTld = ".app",
+  ctaHref = "/login",
+  ctaLabel = "Create Space",
+  appBase = "",
+  footerDescription,
+  legalText,
+} = Astro.props;
+
+const baseUrl = canonicalBase ? new URL(canonicalBase) : Astro.site;
+const canonicalPath =
+  canonicalBase && Astro.url.pathname.startsWith("/bookius/")
+    ? Astro.url.pathname.replace(/^\/bookius/, "") || "/"
+    : Astro.url.pathname;
+const canonical = new URL(canonicalPath, baseUrl);
+const imageUrl = new URL(image, baseUrl);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="canonical" href={canonical} />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <title>{title}</title>
+    <meta name="description" content={description} />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={siteName} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={imageUrl} />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={imageUrl} />
+
+    {/* Google Analytics 4 — geo-gated (EU/UK Consent Mode v2). Inert until you
+        replace the placeholder in GA_MEASUREMENT_ID above. Drop `privacyHref`
+        if this landing has no /privacy page. */}
+    {GA_MEASUREMENT_ID !== "G-XXXXXXXXXX" && (
+      <GoogleAnalytics id={GA_MEASUREMENT_ID} privacyHref="/privacy/" />
+    )}
+  </head>
+  <body>
+    <a class="visually-hidden" href="#main">Skip to content</a>
+    <Header
+      brandHref={brandHref}
+      brandLabel={brandLabel}
+      brandTld={brandTld}
+      ctaHref={ctaHref}
+      ctaLabel={ctaLabel}
+    />
+    <main id="main">
+      <slot />
+    </main>
+    <Footer
+      brandLabel={brandLabel}
+      appBase={appBase}
+      footerDescription={footerDescription}
+      legalText={legalText}
+    />
+  </body>
+</html>

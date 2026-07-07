@@ -1,0 +1,26 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="Professional Scheduling — Bookius">
+  <section class="section">
+    <div class="container narrow">
+      <p class="eyebrow">Professional scheduling</p>
+      <h1>Consultations, demos, interviews and investor calls.</h1>
+      <p>Publish booking types for common professional workflows while keeping availability in Calendarius and contacts in Contactius.</p>
+      <ul>
+        <li>Investor Call</li>
+        <li>Consultation</li>
+        <li>Product Demo</li>
+        <li>Office Meeting</li>
+      </ul>
+      <a class="btn btn-secondary" href="/meet/alex?type=investor-call&subject=Sneat.co+investment+opportunity">Try the investor-call demo</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .narrow { max-width: 760px; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); }
+  ul { margin: var(--space-3) 0; color: var(--color-text-muted); }
+</style>

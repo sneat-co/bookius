@@ -1,0 +1,211 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import ServiceCard from "../../components/ServiceCard.astro";
+
+const steps = [
+  { n: "1", title: "Create a Space", text: "Start with a Small Business Space or connect an existing Sneat Space." },
+  { n: "2", title: "Define booking types", text: "Set duration, availability source, location and confirmation behaviour." },
+  { n: "3", title: "Publish a page", text: "Share a personal link or a business/resource URL." },
+  { n: "4", title: "Manage lifecycle", text: "Track requested, confirmed, rescheduled and cancelled bookings." },
+];
+
+const boundaries = [
+  "Calendarius owns availability and calendar commitments",
+  "Contactius owns contacts, invitees and relationships",
+  "Bookius owns public booking pages and reservation lifecycle",
+];
+---
+
+<BaseLayout
+  title="Bookius.app — booking infrastructure for professionals, teams and resources."
+  description="Bookius is the booking engine for the Sneat ecosystem: public booking pages, booking types, reservations and lifecycle for people, services, rooms, facilities and resources."
+  canonicalBase="https://bookius.app"
+  siteName="Bookius.app"
+  brandLabel="Bookius"
+  brandTld=".app"
+  ctaHref="https://book-online.app/login"
+  appBase="https://book-online.app"
+  footerDescription="Booking infrastructure for public booking pages, reservations and Sneat Spaces."
+  legalText="© 2026 Bookius · part of Sneat.co."
+>
+  <section class="hero">
+    <div class="container">
+      <p class="eyebrow">Booking infrastructure for Sneat</p>
+      <h1>Book people, services, rooms and resources from one Space.</h1>
+      <p class="lede">
+        Bookius gives professionals, teams, organisations, communities and small
+        businesses public booking pages without duplicating calendars, contacts
+        or resource ownership.
+      </p>
+
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://book-online.app/login">Create a Space</a>
+        <a class="btn btn-secondary" href="https://book-online.app/meet/alex?type=investor-call&subject=Sneat.co+investment+opportunity">Try /meet/alex</a>
+      </div>
+
+      <div class="booking-preview" aria-label="Booking page preview">
+        <div class="preview-head">
+          <strong>book-online.app/meet/alex</strong>
+          <span>Investor Call</span>
+        </div>
+        <div class="slot-grid">
+          <span>Tue 10:00</span>
+          <span>Tue 14:30</span>
+          <span>Wed 09:00</span>
+          <span>Thu 16:00</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how-it-works" class="section">
+    <div class="container">
+      <div class="text-center section-head">
+        <p class="eyebrow">How it works</p>
+        <h2>Thin booking over the Sneat graph</h2>
+      </div>
+      <div class="grid grid-4">
+        {steps.map((s) => (
+          <div class="step">
+            <span class="step-icon" aria-hidden="true">{s.n}</span>
+            <h3>{s.title}</h3>
+            <p>{s.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="section soft">
+    <div class="container">
+      <div class="text-center section-head">
+        <p class="eyebrow">Features</p>
+        <h2>A booking platform, not only meeting scheduling</h2>
+      </div>
+
+      <div class="grid grid-2 featured">
+        <ServiceCard
+          icon="✓"
+          title="Public booking pages"
+          examples="Personal links like /meet/alex and business routes for rooms, services, facilities and future resource types."
+          status="live"
+          href="https://book-online.app/features/"
+          cta="Explore features"
+        />
+        <ServiceCard
+          icon="+"
+          title="Resource reservations"
+          examples="Meeting rooms, facilities, assets, equipment, event sessions and extension-owned resources through target refs."
+          status="soon"
+        />
+      </div>
+    </div>
+  </section>
+
+  <section id="why" class="section">
+    <div class="container">
+      <div class="text-center section-head">
+        <p class="eyebrow">Why Bookius</p>
+        <h2>Each extension keeps its job</h2>
+      </div>
+      <div class="grid grid-3 why">
+        {boundaries.map((title) => (
+          <div class="why-tile">
+            <h3>{title}</h3>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .hero {
+    padding-block: var(--space-5);
+    text-align: center;
+  }
+  .hero h1 {
+    font-size: clamp(2.2rem, 6vw, 3.4rem);
+    max-width: 840px;
+    margin-inline: auto;
+  }
+  .lede {
+    font-size: 1.15rem;
+    max-width: 62ch;
+    margin-inline: auto;
+    color: var(--brand-ink);
+    opacity: 0.82;
+  }
+  .cta-row {
+    display: flex;
+    gap: var(--space-2);
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: var(--space-3);
+  }
+  .booking-preview {
+    max-width: 560px;
+    margin: var(--space-4) auto 0;
+    padding: var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface);
+    box-shadow: var(--shadow);
+    text-align: left;
+  }
+  .preview-head {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+  }
+  .preview-head span {
+    color: var(--color-text-muted);
+  }
+  .slot-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: var(--space-1);
+  }
+  .slot-grid span {
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    padding: 0.7rem;
+    text-align: center;
+    font-weight: 700;
+  }
+  .step {
+    text-align: center;
+    padding: var(--space-2);
+  }
+  .step-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background: var(--color-accent);
+    color: #fff;
+    font-weight: 800;
+  }
+  .step h3 {
+    font-size: 1.1rem;
+    margin-top: 0.8rem;
+  }
+  .featured {
+    align-items: stretch;
+    max-width: 880px;
+    margin-inline: auto;
+  }
+  .why-tile {
+    background: var(--brand-hero-1);
+    border-radius: 8px;
+    padding: var(--space-3);
+    text-align: center;
+  }
+  .why-tile h3 {
+    font-size: 1rem;
+    margin: 0;
+  }
+</style>

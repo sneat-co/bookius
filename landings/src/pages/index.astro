@@ -1,0 +1,250 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const vendorUseCases = [
+  ["Consultations", "Let clients book calls, demos, assessments and follow-ups."],
+  ["Places and rooms", "Publish availability for offices, studios, facilities and meeting rooms."],
+  ["Services", "Take structured requests for sessions, appointments and service slots."],
+  ["Shared resources", "Accept reservations for equipment, assets and other bookable resources."],
+];
+
+const steps = [
+  ["Create a Space", "Start as a vendor with a Sneat Small Business Space."],
+  ["Publish a booking page", "Share a public link or code for a service, person or resource."],
+  ["Let customers book", "Customers pick a slot, enter details and receive confirmation."],
+];
+---
+
+<BaseLayout
+  title="Book online with local vendors, teams and services."
+  description="book-online.app is the customer-facing booking portal powered by Bookius and part of Sneat.co. Vendors publish booking pages; customers use links or booking codes to reserve time, services and resources."
+  siteName="book-online.app"
+  brandLabel="book-online"
+  brandTld=".app"
+  ctaLabel="Vendor sign in"
+>
+  <section class="portal-hero">
+    <div class="container hero-grid">
+      <div>
+        <p class="eyebrow">Powered by Bookius · part of Sneat.co</p>
+        <h1>Book online with the vendor, team or service you already know.</h1>
+        <p class="lede">
+          book-online.app is the public booking doorway for Sneat vendors.
+          Businesses publish booking pages and customers can use a link or
+          booking code to reserve appointments, rooms, services and resources.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/login">Publish booking pages</a>
+          <a class="btn btn-secondary" href="#customer-code">Enter booking code</a>
+        </div>
+      </div>
+
+      <aside id="customer-code" class="code-panel" aria-label="Find a booking page">
+        <p class="panel-kicker">For customers</p>
+        <h2>Enter a booking code</h2>
+        <p>
+          Use the code from your vendor's message, poster, email or invoice.
+        </p>
+        <form id="booking-code-form" class="code-form">
+          <label for="booking-code">Booking code</label>
+          <div class="code-row">
+            <input
+              id="booking-code"
+              name="code"
+              inputmode="text"
+              autocomplete="off"
+              placeholder="alex"
+              aria-describedby="booking-code-help"
+            />
+            <button class="btn btn-primary" type="submit">Open</button>
+          </div>
+          <p id="booking-code-help" class="hint">
+            Demo code: <a href="/meet/alex">alex</a>
+          </p>
+        </form>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <div class="section-head text-center">
+        <p class="eyebrow">For vendors</p>
+        <h2>One booking front door for many bookable things.</h2>
+        <p>
+          Start with simple online booking, then connect the booking lifecycle
+          to the rest of the Sneat Space as the business grows.
+        </p>
+      </div>
+
+      <div class="grid grid-4 vendor-grid">
+        {vendorUseCases.map(([title, text]) => (
+          <article>
+            <h3>{title}</h3>
+            <p>{text}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section soft">
+    <div class="container">
+      <div class="flow">
+        {steps.map(([title, text], index) => (
+          <div>
+            <strong>{index + 1}</strong>
+            <h3>{title}</h3>
+            <p>{text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container powered">
+      <p class="eyebrow">Platform</p>
+      <h2>book-online.app is powered by Bookius.</h2>
+      <p>
+        Bookius is the booking engine inside the Sneat ecosystem. Calendarius
+        owns availability, Contactius owns people and relationships, and
+        Bookius owns public booking pages and reservation lifecycle.
+      </p>
+      <a class="btn btn-secondary" href="https://bookius.app">Learn about Bookius.app</a>
+    </div>
+  </section>
+
+  <script>
+    const form = document.getElementById("booking-code-form");
+    const input = document.getElementById("booking-code");
+
+    form?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const code = input instanceof HTMLInputElement ? input.value.trim() : "";
+      if (!code) {
+        input?.focus();
+        return;
+      }
+      const safeCode = code
+        .toLowerCase()
+        .replace(/[^a-z0-9-_/]/g, "")
+        .replace(/^\/+/, "");
+      window.location.href = `/meet/${encodeURIComponent(safeCode)}`;
+    });
+  </script>
+</BaseLayout>
+
+<style>
+  .portal-hero {
+    padding-block: var(--space-5);
+    background:
+      linear-gradient(135deg, rgba(255,255,255,0.92), rgba(235,247,246,0.76)),
+      radial-gradient(circle at 82% 20%, rgba(47, 125, 118, 0.16), transparent 32%),
+      linear-gradient(180deg, #f8fbf9 0%, #eef6f4 100%);
+  }
+  .hero-grid {
+    display: grid;
+    gap: var(--space-4);
+    align-items: center;
+  }
+  h1 {
+    font-size: clamp(2.25rem, 5vw, 4rem);
+    max-width: 760px;
+  }
+  .lede {
+    font-size: 1.12rem;
+    max-width: 680px;
+  }
+  .cta-row {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    margin-top: var(--space-3);
+  }
+  .code-panel {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    padding: var(--space-3);
+  }
+  .panel-kicker,
+  .hint {
+    font-size: 0.86rem;
+  }
+  .code-form label {
+    display: block;
+    font-weight: 700;
+    margin-bottom: 0.45rem;
+  }
+  .code-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+  input {
+    width: 100%;
+    min-height: 3.15rem;
+    border: 2px solid var(--color-border);
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    font: inherit;
+    color: var(--color-text);
+    background: #fff;
+  }
+  input:focus {
+    outline: 3px solid color-mix(in srgb, var(--color-accent) 22%, transparent);
+    border-color: var(--color-accent);
+  }
+  .vendor-grid article {
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+  }
+  .vendor-grid h3,
+  .flow h3 {
+    font-size: 1.05rem;
+  }
+  .flow {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .flow div {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0 var(--space-2);
+    align-items: start;
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+  }
+  .flow strong {
+    grid-row: span 2;
+    display: inline-flex;
+    width: 2rem;
+    height: 2rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--color-accent);
+    color: #fff;
+  }
+  .powered {
+    max-width: 780px;
+  }
+
+  @media (min-width: 760px) {
+    .hero-grid {
+      grid-template-columns: minmax(0, 1.25fr) minmax(320px, 0.75fr);
+    }
+    .code-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .flow {
+      grid-template-columns: repeat(3, 1fr);
+    }
+  }
+</style>

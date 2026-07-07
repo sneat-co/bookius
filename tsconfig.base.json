@@ -1,0 +1,30 @@
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "rootDir": ".",
+    "sourceMap": true,
+    "declaration": false,
+    "moduleResolution": "node",
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "target": "es2015",
+    "module": "esnext",
+    "lib": ["es2020", "dom"],
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@sneat/extension-bookius-contract": [
+        "./libs/extensions/bookius/contract/src/index.ts"
+      ],
+      "@sneat/extension-bookius-shared": [
+        "./libs/extensions/bookius/shared/src/index.ts"
+      ],
+      "@sneat/extension-bookius-internal": [
+        "./libs/extensions/bookius/internal/src/index.ts"
+      ]
+    }
+  },
+  "exclude": ["node_modules", "tmp"]
+}

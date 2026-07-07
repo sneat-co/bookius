@@ -1,0 +1,19 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="Facility Booking — Bookius">
+  <section class="section">
+    <div class="container narrow">
+      <p class="eyebrow">Facility booking</p>
+      <h1>Facilities without a new scheduler.</h1>
+      <p>Sports courts, community halls, hotel amenities, classrooms and shared facilities can expose booking pages while Calendarius remains the source of availability and calendar truth.</p>
+      <a class="btn btn-primary" href="/login">Create facility booking</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .narrow { max-width: 760px; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); }
+</style>

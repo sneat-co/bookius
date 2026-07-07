@@ -1,0 +1,20 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="Meeting Scheduling — Bookius">
+  <section class="section">
+    <div class="container narrow">
+      <p class="eyebrow">Meeting scheduling</p>
+      <h1>Meetings are supported. They are not the whole product.</h1>
+      <p>Bookius handles personal meeting links such as <code>/meet/alex</code>, but the same booking engine can reserve services, rooms, facilities, assets and event sessions.</p>
+      <a class="btn btn-secondary" href="/meet/alex">Open /meet/alex</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .narrow { max-width: 760px; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); }
+  code { padding: 0.1rem 0.35rem; border-radius: 4px; background: var(--color-soft); }
+</style>

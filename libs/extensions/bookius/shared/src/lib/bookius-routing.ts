@@ -1,0 +1,41 @@
+import { Route } from '@angular/router';
+
+export const bookiusRoutes: Route[] = [
+  {
+    path: '',
+    pathMatch: 'full',
+    redirectTo: 'dashboard',
+  },
+  {
+    path: 'dashboard',
+    data: { title: 'Bookius' },
+    loadComponent: () =>
+      import('./pages/dashboard/bookius-dashboard-page.component').then(
+        (m) => m.BookiusDashboardPageComponent,
+      ),
+  },
+  {
+    path: 'booking-types',
+    data: { title: 'Booking types' },
+    loadComponent: () =>
+      import('./pages/booking-types/bookius-booking-types-page.component').then(
+        (m) => m.BookiusBookingTypesPageComponent,
+      ),
+  },
+  {
+    path: 'bookings',
+    data: { title: 'Bookings' },
+    loadComponent: () =>
+      import('./pages/bookings/bookius-bookings-page.component').then(
+        (m) => m.BookiusBookingsPageComponent,
+      ),
+  },
+  {
+    path: 'onboarding/small-business',
+    data: { title: 'Small business setup' },
+    loadComponent: () =>
+      import(
+        './pages/onboarding/bookius-small-business-onboarding-page.component'
+      ).then((m) => m.BookiusSmallBusinessOnboardingPageComponent),
+  },
+];

@@ -1,0 +1,38 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const features = [
+  ["Booking types", "Duration, availability source, description, location and confirmation behaviour."],
+  ["Public pages", "Personal links and business/resource URLs with optional context prefill."],
+  ["Anonymous booking", "Visitors can pick a slot, enter contact details and receive a confirmation or pending response."],
+  ["Booking lifecycle", "Requested, confirmed, rescheduled, cancelled and completed states with audit."],
+  ["Sneat integration", "Calendarius owns availability, Contactius owns people, Bookius owns booking lifecycle."],
+  ["Future resources", "Rooms, facilities, equipment, assets, services, event sessions and custom target refs."],
+];
+---
+
+<BaseLayout title="Bookius Features — booking platform for Sneat">
+  <section class="section">
+    <div class="container">
+      <p class="eyebrow">Features</p>
+      <h1>Generic booking infrastructure</h1>
+      <p>Bookius is built for more than calls. It is the reusable booking layer for people, services, spaces and resources across the Sneat ecosystem.</p>
+      <div class="grid grid-3 feature-grid">
+        {features.map(([title, text]) => (
+          <article>
+            <h2>{title}</h2>
+            <p>{text}</p>
+          </article>
+        ))}
+      </div>
+      <a class="btn btn-primary" href="/login">Create a Space</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  h1 { font-size: clamp(2rem, 5vw, 3rem); }
+  .feature-grid { margin: var(--space-4) 0; }
+  article { padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--brand-radius); }
+  article h2 { font-size: 1.1rem; }
+</style>
