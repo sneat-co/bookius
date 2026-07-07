@@ -8,7 +8,7 @@ Contactius owns contacts, invitees and relationship context.
 
 This repository is the private implementation repo scaffolded from
 `sneat-ext-template`. The public contract package lives separately in
-`bookius-contract`, while the product idea and top-level feature spec live in
+`ext-bookius`, while the product idea and top-level feature spec live in
 `backstage`.
 
 ## Stack
