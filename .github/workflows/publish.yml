@@ -1,0 +1,19 @@
+name: Publish packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch or tag) to publish from (default - the default branch)
+        required: false
+        default: ""
+
+jobs:
+  publish:
+    uses: sneat-co/cicd/.github/workflows/npm-publish.yml@main
+    with:
+      working-directory: .
+      ref: ${{ inputs.ref }}
+      build-command: pnpm nx run-many -t build -p ext-bookius-contract ext-bookius-shared ext-bookius-internal
+      publish-command: pnpm nx release publish
+    secrets: inherit
