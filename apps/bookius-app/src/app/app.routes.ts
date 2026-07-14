@@ -1,16 +1,10 @@
 import { Route } from '@angular/router';
 import { AuthGuard } from '@angular/fire/auth-guard';
 import { redirectToLoginIfNotSignedIn } from '@sneat/auth-core';
+import { bookiusPublicRoutes } from '@sneat/extension-bookius';
 
 export const appRoutes: Route[] = [
-  {
-    path: 'meet/:handle',
-    loadComponent: () =>
-      import('@sneat/extension-bookius-shared').then(
-        (m) => m.BookiusPublicBookingPageComponent,
-      ),
-    data: { title: 'Book a meeting' },
-  },
+  ...bookiusPublicRoutes,
   {
     // Authenticated landing: shows the user's spaces. Unauthenticated visitors
     // are redirected to /login by the auth guard. Replaces the previous
@@ -29,7 +23,9 @@ export const appRoutes: Route[] = [
     // space/:spaceType/:spaceID mount point.
     path: 'space/:spaceType/:spaceID',
     loadChildren: () =>
-      import('./space/bookius-space.routes').then((m) => m.bookiusSpaceRoutes),
+      import('./space/bookius-space.routes').then(
+        (m) => m.bookiusAppSpaceRoutes,
+      ),
   },
   {
     // sneat-auth-menu-item navigates here on sign-out; mirror sneat-app and

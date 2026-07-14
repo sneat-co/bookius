@@ -1,10 +1,10 @@
 import { BOOKIUS_SERVICE } from '@sneat/extension-bookius-contract';
 import { BookiusService } from './services';
-import { provideBookiusInternal } from './provide-bookius-internal';
+import { provideBookius } from './provide-bookius';
 
-describe('provideBookiusInternal', () => {
+describe('provideBookius', () => {
   it('provides BookiusService and binds it to BOOKIUS_SERVICE', () => {
-    const providers = provideBookiusInternal();
+    const providers = provideBookius();
     expect(providers).toContain(BookiusService);
     expect(providers).toContainEqual({
       provide: BOOKIUS_SERVICE,

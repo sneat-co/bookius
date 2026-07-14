@@ -6,7 +6,7 @@ import {
 
 // Provides Bookius shared UI-state services. The concrete BookiusService is
 // provided here — it is bound to the BOOKIUS_SERVICE contract token by
-// provideBookiusInternal() at app bootstrap (the app is the composition root).
+// provideBookius() at app bootstrap (the app is the composition root).
 @NgModule({
   providers: [
     {

@@ -5,8 +5,8 @@
   "prefix": "bookius",
   "sourceRoot": "apps/bookius-app/src",
   "tags": [
-    "type:app",
-    "scope:bookius"
+    "layer:app",
+    "domain:bookius"
   ],
   "targets": {
     "build": {

@@ -93,13 +93,15 @@
   },
   "release": {
     "projects": [
-      "ext-bookius-contract",
-      "ext-bookius-internal",
-      "ext-bookius-shared"
+      "ext-bookius-runtime"
     ],
-    "projectsRelationship": "independent",
+    "projectsRelationship": "fixed",
     "docker": {
       "skipVersionActions": true
+    },
+    "releaseTagPattern": "v{version}",
+    "changelog": {
+      "automaticFromRef": true
     },
     "version": {
       "preVersionCommand": "pnpm dlx nx run-many -t build"

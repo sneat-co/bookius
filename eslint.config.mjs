@@ -5,12 +5,7 @@ export default [
   ...nx.configs['flat/typescript'],
   ...nx.configs['flat/javascript'],
   {
-    ignores: [
-      '**/dist',
-      '**/.astro',
-      '**/vite.config.*.timestamp*',
-      '**/vitest.config.*.timestamp*',
-    ],
+    ignores: ['**/dist', '**/.astro', '**/vite.config.*.timestamp*', '**/vitest.config.*.timestamp*'],
   },
   {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
@@ -22,53 +17,20 @@ export default [
           allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
           depConstraints: [
             {
-              sourceTag: 'scope:bookius',
-              onlyDependOnLibsWithTags: ['scope:bookius'],
+              sourceTag: 'layer:runtime',
+              onlyDependOnLibsWithTags: ['layer:contract', 'layer:ui', 'scope:foundation'],
             },
             {
-              sourceTag: 'type:contract',
-              onlyDependOnLibsWithTags: ['type:contract', 'scope:foundation'],
+              sourceTag: 'layer:ui',
+              onlyDependOnLibsWithTags: ['layer:contract', 'layer:ui', 'scope:foundation'],
             },
             {
-              // per-extension scope (scope:bookius) is deliberately NOT allowed:
-              // -internal carries it, so allowing it would defeat the load-bearing
-              // `type:shared MUST NOT depend on type:internal` rule. Shared reaches
-              // its own contract via type:contract.
-              sourceTag: 'type:shared',
-              onlyDependOnLibsWithTags: [
-                'type:contract',
-                'type:shared',
-                'scope:foundation',
-              ],
+              sourceTag: 'layer:app',
+              onlyDependOnLibsWithTags: ['layer:contract', 'layer:ui', 'layer:runtime'],
             },
             {
-              sourceTag: 'type:internal',
-              onlyDependOnLibsWithTags: [
-                'type:contract',
-                'type:shared',
-                'type:internal',
-                'scope:foundation',
-                'scope:bookius',
-              ],
-            },
-            {
-              // The app is the composition root: it may consume every tier,
-              // including type:internal (to wire provider factories at bootstrap).
-              sourceTag: 'type:app',
-              onlyDependOnLibsWithTags: [
-                'type:lib',
-                'type:contract',
-                'type:shared',
-                'type:internal',
-              ],
-            },
-            {
-              sourceTag: 'type:e2e',
-              onlyDependOnLibsWithTags: ['type:app', 'type:lib'],
-            },
-            {
-              sourceTag: 'type:lib',
-              onlyDependOnLibsWithTags: ['type:lib', 'type:contract'],
+              sourceTag: 'layer:e2e',
+              onlyDependOnLibsWithTags: ['layer:app'],
             },
           ],
         },
@@ -76,17 +38,27 @@ export default [
     },
   },
   {
-    files: [
-      '**/*.ts',
-      '**/*.tsx',
-      '**/*.cts',
-      '**/*.mts',
-      '**/*.js',
-      '**/*.jsx',
-      '**/*.cjs',
-      '**/*.mjs',
-    ],
-    // Override or add rules here
-    rules: {},
+    files: ['libs/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^@sneat/extension-[a-z0-9-]+-internal(?:/|$)',
+              message: 'Use the extension contract or UI package.',
+            },
+            {
+              regex: '^@sneat/extension-(?!.*-(?:contract|ui|shared)$)[a-z0-9-]+$',
+              message: 'Unsuffixed extension runtime packages are app-composition APIs.',
+            },
+            {
+              regex: '^@sneat/(?:contactus|calendarius)-(?:core|services|internal)(?:/|$)',
+              message: 'Use the extension contract or UI package.',
+            },
+          ],
+        },
+      ],
+    },
   },
 ];

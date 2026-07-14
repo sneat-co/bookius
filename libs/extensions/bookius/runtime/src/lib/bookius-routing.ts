@@ -39,3 +39,14 @@ export const bookiusRoutes: Route[] = [
       ).then((m) => m.BookiusSmallBusinessOnboardingPageComponent),
   },
 ];
+
+export const bookiusPublicRoutes: Route[] = [
+  {
+    path: 'meet/:handle',
+    loadComponent: () =>
+      import('./pages/public-booking/bookius-public-booking-page.component').then(
+        (m) => m.BookiusPublicBookingPageComponent,
+      ),
+    data: { title: 'Book a meeting' },
+  },
+];

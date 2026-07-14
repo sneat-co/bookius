@@ -27,7 +27,7 @@ apps/
   bookius-app-e2e/    # Playwright smoke tests
 libs/extensions/bookius/
   contract/           # @sneat/extension-bookius-contract tokens and DTOs
-  internal/           # BookiusService + provideBookiusInternal()
+  runtime/            # Bookius runtime, routes and provideBookius()
   shared/             # routed pages and shared UI
 landings/             # Bookius public landing site
 ```
@@ -36,7 +36,7 @@ landings/             # Bookius public landing site
 
 The initial scaffold includes:
 
-- extension registration through `provideBookiusInternal()`
+- extension registration through `provideBookius()`
 - authenticated app shell and Sneat Space routing
 - public `/meet/:handle` booking route scaffold
 - dashboard shell

@@ -1,7 +1,7 @@
 {
-  "name": "ext-bookius-contract",
+  "name": "ext-bookius-runtime",
   "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "libs/extensions/bookius/contract/src",
+  "sourceRoot": "libs/extensions/bookius/runtime/src",
   "prefix": "lib",
   "projectType": "library",
   "release": {
@@ -14,8 +14,8 @@
     }
   },
   "tags": [
-    "type:contract",
-    "scope:bookius"
+    "layer:runtime",
+    "domain:bookius"
   ],
   "targets": {
     "build": {
@@ -24,12 +24,12 @@
         "{workspaceRoot}/dist/{projectRoot}"
       ],
       "options": {
-        "project": "libs/extensions/bookius/contract/ng-package.json",
-        "tsConfig": "libs/extensions/bookius/contract/tsconfig.lib.json"
+        "project": "libs/extensions/bookius/runtime/ng-package.json",
+        "tsConfig": "libs/extensions/bookius/runtime/tsconfig.lib.json"
       },
       "configurations": {
         "production": {
-          "tsConfig": "libs/extensions/bookius/contract/tsconfig.lib.prod.json"
+          "tsConfig": "libs/extensions/bookius/runtime/tsconfig.lib.prod.json"
         },
         "development": {}
       },
@@ -44,7 +44,7 @@
       "executor": "@nx/angular:unit-test",
       "options": {
         "watch": false,
-        "runnerConfig": "libs/extensions/bookius/contract/vitest.config.ts"
+        "runnerConfig": "libs/extensions/bookius/runtime/vitest.config.ts"
       }
     },
     "lint": {
