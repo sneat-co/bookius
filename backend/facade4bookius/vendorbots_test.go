@@ -230,11 +230,8 @@ func TestRegisterVendorBot_Validation(t *testing.T) {
 			req:     RegisterVendorBotRequest{Code: "Bot", Title: "T", ProviderTokenRef: "r"},
 			wantErr: "botTokenRef",
 		},
-		{
-			name:    "missing providerTokenRef",
-			req:     RegisterVendorBotRequest{Code: "Bot", Title: "T", BotTokenRef: "r"},
-			wantErr: "providerTokenRef",
-		},
+		// ProviderTokenRef is optional now (connected later via SetProviderToken),
+		// so a missing provider token is no longer a registration failure.
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

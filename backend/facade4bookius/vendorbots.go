@@ -71,10 +71,14 @@ type RegisterVendorBotRequest struct {
 	// secret lives. NEVER the raw token.
 	BotTokenRef string
 	// ProviderTokenRef is an opaque reference to the vendor's Stripe provider
-	// token secret. NEVER the raw token.
+	// token secret. NEVER the raw token. OPTIONAL — connect payments later via
+	// SetProviderToken.
 	ProviderTokenRef string
 	// VendorSpaceID is the vendor's Sneat space ID (optional).
 	VendorSpaceID string
+	// OwnerUserID is the Sneat user who manages this vendor bot (optional;
+	// gates the management surface).
+	OwnerUserID string
 }
 
 func (r RegisterVendorBotRequest) validate() error {
@@ -90,9 +94,8 @@ func (r RegisterVendorBotRequest) validate() error {
 	if strings.TrimSpace(r.BotTokenRef) == "" {
 		return validation.NewErrRequestIsMissingRequiredField("botTokenRef")
 	}
-	if strings.TrimSpace(r.ProviderTokenRef) == "" {
-		return validation.NewErrRequestIsMissingRequiredField("providerTokenRef")
-	}
+	// ProviderTokenRef is optional — payments can be connected after
+	// registration via SetProviderToken (the management surface's setup step).
 	return nil
 }
 
@@ -131,6 +134,7 @@ func (f *Facade) RegisterVendorBot(ctx context.Context, req RegisterVendorBotReq
 		entry.Data.BotTokenRef = req.BotTokenRef
 		entry.Data.ProviderTokenRef = req.ProviderTokenRef
 		entry.Data.VendorSpaceID = req.VendorSpaceID
+		entry.Data.OwnerUserID = req.OwnerUserID
 		entry.Data.UpdatedAt = now
 
 		if err2 := entry.Data.Validate(); err2 != nil {
@@ -208,6 +212,30 @@ func (f *Facade) ListEnabledVendorBots(ctx context.Context) ([]dal4bookius.Vendo
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+// SetProviderToken connects (or updates) the vendor's Stripe payment provider
+// token reference — the "connect payments" step of the management surface.
+// providerTokenRef is an OPAQUE reference (Secret Manager resource name / env
+// var name), never the raw token. Returns ErrVendorBotNotFound if the record
+// does not exist. An empty ref disconnects payments.
+func (f *Facade) SetProviderToken(ctx context.Context, code, providerTokenRef string) error {
+	now := f.now()
+	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		entry := dal4bookius.NewVendorBotEntry(code)
+		if err := tx.Get(ctx, entry.Record); err != nil {
+			if dal.IsNotFound(err) {
+				return fmt.Errorf("%w: %s", ErrVendorBotNotFound, code)
+			}
+			return err
+		}
+		entry.Data.ProviderTokenRef = providerTokenRef
+		entry.Data.UpdatedAt = now
+		if err := entry.Data.Validate(); err != nil {
+			return fmt.Errorf("vendor bot invalid: %w", err)
+		}
+		return tx.Set(ctx, entry.Record)
+	})
 }
 
 // SetVendorBotEnabled enables or disables the vendor bot identified by code.

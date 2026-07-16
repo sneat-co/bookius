@@ -46,8 +46,16 @@ type VendorBotDbo struct {
 	BotTokenRef string `json:"botTokenRef" firestore:"botTokenRef"`
 
 	// ProviderTokenRef is an opaque reference to the vendor's Stripe payment
-	// provider token secret. NEVER the raw token.
-	ProviderTokenRef string `json:"providerTokenRef" firestore:"providerTokenRef"`
+	// provider token secret. NEVER the raw token. OPTIONAL: a vendor may
+	// register their bot first and connect payments later via the management
+	// surface (SetProviderToken). Empty → payments not set up yet; the bot is
+	// still hosted (so the owner can reach the setup card) but cannot invoice.
+	ProviderTokenRef string `json:"providerTokenRef,omitempty" firestore:"providerTokenRef,omitempty"`
+
+	// OwnerUserID is the Sneat user who owns/manages this vendor bot. Used to
+	// gate the management surface (only the owner sees the vendor card /
+	// Payments setup). Optional (unset = no owner gating configured yet).
+	OwnerUserID string `json:"ownerUserID,omitempty" firestore:"ownerUserID,omitempty"`
 
 	// WebhookSecret is a generated shared secret used to verify inbound Telegram
 	// webhook requests via the X-Telegram-Bot-Api-Secret-Token header.
@@ -82,8 +90,13 @@ func (v *VendorBotDbo) Validate() error {
 	if strings.TrimSpace(v.BotTokenRef) == "" {
 		return validation.NewErrRecordIsMissingRequiredField("botTokenRef")
 	}
-	if strings.TrimSpace(v.ProviderTokenRef) == "" {
-		return validation.NewErrRecordIsMissingRequiredField("providerTokenRef")
-	}
+	// ProviderTokenRef is intentionally optional — payments can be connected
+	// after registration via the management surface.
 	return nil
+}
+
+// PaymentsConfigured reports whether the vendor has connected a payment
+// provider (the setup-vs-management branch of the management surface).
+func (v *VendorBotDbo) PaymentsConfigured() bool {
+	return strings.TrimSpace(v.ProviderTokenRef) != ""
 }

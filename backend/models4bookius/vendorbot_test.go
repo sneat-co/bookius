@@ -63,11 +63,8 @@ func TestVendorBotDbo_Validate(t *testing.T) {
 			mutate:  func(v *VendorBotDbo) { v.BotTokenRef = "" },
 			wantErr: "botTokenRef",
 		},
-		{
-			name:    "missing providerTokenRef",
-			mutate:  func(v *VendorBotDbo) { v.ProviderTokenRef = "" },
-			wantErr: "providerTokenRef",
-		},
+		// Note: ProviderTokenRef is optional now (payments connected later via the
+		// management surface), so a missing provider token is NOT a failure case.
 	}
 
 	for _, tc := range tests {
