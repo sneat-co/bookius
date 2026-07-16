@@ -1,0 +1,47 @@
+package facade4bookius
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/dal-go/dalgo/adapters/dalgo2memory"
+)
+
+func TestGetVendorBotBySpace(t *testing.T) {
+	ctx := context.Background()
+	f := NewFacade(dalgo2memory.NewDB(), Options{})
+
+	mustRegister := func(code, space string) {
+		if err := f.RegisterVendorBot(ctx, RegisterVendorBotRequest{
+			Code: code, Title: code, BotTokenRef: "bt", ProviderTokenRef: "pt", VendorSpaceID: space,
+		}); err != nil {
+			t.Fatalf("register %s: %v", code, err)
+		}
+	}
+	mustRegister("AcmeEscapeBot", "company~acme")
+	mustRegister("OtherBot", "company~other")
+
+	got, err := f.GetVendorBotBySpace(ctx, "company~acme")
+	if err != nil {
+		t.Fatalf("GetVendorBotBySpace: %v", err)
+	}
+	if got.Code != "AcmeEscapeBot" {
+		t.Fatalf("got %s, want AcmeEscapeBot", got.Code)
+	}
+
+	if _, err = f.GetVendorBotBySpace(ctx, "company~nobody"); !errors.Is(err, ErrVendorBotNotFound) {
+		t.Fatalf("unknown space = %v, want ErrVendorBotNotFound", err)
+	}
+	if _, err = f.GetVendorBotBySpace(ctx, ""); !errors.Is(err, ErrVendorBotNotFound) {
+		t.Fatalf("empty space = %v, want ErrVendorBotNotFound", err)
+	}
+
+	// A disabled bot linked to the space is not returned.
+	if err = f.SetVendorBotEnabled(ctx, "AcmeEscapeBot", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.GetVendorBotBySpace(ctx, "company~acme"); !errors.Is(err, ErrVendorBotNotFound) {
+		t.Fatalf("disabled bot returned; err = %v, want ErrVendorBotNotFound", err)
+	}
+}

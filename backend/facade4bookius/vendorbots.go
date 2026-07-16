@@ -157,6 +157,29 @@ func (f *Facade) GetVendorBot(ctx context.Context, code string) (*models4bookius
 	return entry.Data, nil
 }
 
+// GetVendorBotBySpace returns the ENABLED vendor bot linked to the given
+// business/vendor Sneat space (VendorBotDbo.VendorSpaceID). This is the seam a
+// consuming product (e.g. ToGethered) uses to resolve which vendor bot serves
+// an occasion's business, so it can deep-link the payer there. Returns
+// ErrVendorBotNotFound when no enabled vendor bot is linked to the space (the
+// caller then omits the pay deep-link gracefully). An empty vendorSpaceID
+// never matches.
+func (f *Facade) GetVendorBotBySpace(ctx context.Context, vendorSpaceID string) (*models4bookius.VendorBotDbo, error) {
+	if vendorSpaceID == "" {
+		return nil, fmt.Errorf("%w: empty vendor space", ErrVendorBotNotFound)
+	}
+	entries, err := f.ListEnabledVendorBots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.Data.VendorSpaceID == vendorSpaceID {
+			return e.Data, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: for space %s", ErrVendorBotNotFound, vendorSpaceID)
+}
+
 // ListEnabledVendorBots returns all vendor bot records where Enabled == true.
 // The scan is index-free; filtering is done in Go. This is appropriate for
 // the expected (human-scale) number of vendor bots.
