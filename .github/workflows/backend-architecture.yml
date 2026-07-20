@@ -9,35 +9,54 @@ jobs:
   dependency-direction:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: |
-          ! rg -n 'github\\.com/sneat-co/(sneat-go|sneat-bots|paymentus)/|github\\.com/bots-go-framework/' backend
+      - uses: actions/checkout@v6
+      - name: Reject host, bot framework, and sibling implementation imports
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          scan() {
+            local pattern="$1"
+            local output scan_status
+            set +e
+            output="$(git grep -n -E "$pattern" -- 'backend/**/*.go' backend/go.mod 2>&1)"
+            scan_status=$?
+            set -e
+            if (( scan_status > 1 )); then
+              echo "$output"
+              exit "$scan_status"
+            fi
+            printf '%s' "$output"
+          }
+
+          forbidden_host="$(scan 'github\.com/sneat-co/(sneat-go|sneat-bots)(/|"|$)|github\.com/bots-go-framework/|github\.com/strongo/(bots-framework|botsfw)')"
+          if [[ -n "$forbidden_host" ]]; then
+            echo "$forbidden_host"
+            exit 1
+          fi
+
+          backend_imports="$(scan 'github\.com/sneat-co/[a-z0-9-]+/backend')"
+          violations="$(printf '%s\n' "$backend_imports" \
+            | grep -Ev 'github\.com/sneat-co/(bookius|ext-[a-z0-9-]+)/backend' \
+            || true)"
+          if [[ -n "$violations" ]]; then
+            echo "$violations"
+            echo "Use ext-<id>/backend contracts or injected ports, not sibling implementations."
+            exit 1
+          fi
 
   backend-coverage:
     needs: dependency-direction
     runs-on: ubuntu-latest
     env:
-      # Raise this baseline only; it records the post-extraction coverage floor.
-      MIN_COVERAGE: "47.0"
       MIN_BOTAPP_COVERAGE: "80.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
-      - name: Enforce Go test coverage floor
-        working-directory: backend
-        run: |
-          go test ./... -coverprofile=coverage.out
-          total_coverage="$(go tool cover -func=coverage.out | awk '/^total:/{gsub("%", "", $3); print $3}')"
-          awk -v actual="$total_coverage" -v minimum="$MIN_COVERAGE" 'BEGIN {
-            if (actual + 0 < minimum + 0) {
-              printf "Total Go coverage %s%% is below the required %s%%\\n", actual, minimum
-              exit 1
-            }
-            printf "Total Go coverage %s%% meets the required %s%%\\n", actual, minimum
-          }'
       - name: Enforce Bookius bot application service coverage floor
+        working-directory: backend
         run: |
           go test ./botapp -coverprofile=botapp-coverage.out
           botapp_coverage="$(go tool cover -func=botapp-coverage.out | awk '/^total:/{gsub("%", "", $3); print $3}')"
@@ -61,3 +80,5 @@ jobs:
       GOPRIVATE: github.com/sneat-co
       goprivate_git_host: github.com/sneat-co
       tag_prefix: backend/v
+      # Measured post-extraction at 47.6%. This floor may only increase.
+      min_test_coverage_percent: 47
