@@ -1,0 +1,20 @@
+name: Backend architecture
+on:
+  pull_request:
+    paths: [backend/**, .github/workflows/backend-architecture.yml]
+  push:
+    branches: [main]
+    paths: [backend/**, .github/workflows/backend-architecture.yml]
+jobs:
+  dependency-direction:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          ! rg -n 'github\\.com/sneat-co/(sneat-go|sneat-bots|paymentus)/|github\\.com/bots-go-framework/' backend
+*** Add File: /Users/alex/projects/sneat-co/.worktrees/extract_bookius/sneat-bots/extensions/bookius/README.md
+# Bookius bot delivery
+
+VendorBot commands, profile, callbacks, and rendered management/payment views
+live here. The package calls backend application ports only and must never
+import Sneat-Go or persistence schema packages.

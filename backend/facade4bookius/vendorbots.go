@@ -162,6 +162,25 @@ func (f *Facade) GetVendorBot(ctx context.Context, code string) (*models4bookius
 	return entry.Data, nil
 }
 
+// VendorBotView is the delivery-safe representation of a hosted vendor bot.
+// It deliberately hides persistence details and secret references.
+type VendorBotView struct {
+	Code               string
+	Title              string
+	Enabled            bool
+	OwnerUserID        string
+	PaymentsConfigured bool
+}
+
+// GetVendorBotView returns the management data required by bot delivery.
+func (f *Facade) GetVendorBotView(ctx context.Context, code string) (VendorBotView, error) {
+	v, err := f.GetVendorBot(ctx, code)
+	if err != nil {
+		return VendorBotView{}, err
+	}
+	return VendorBotView{Code: v.Code, Title: v.Title, Enabled: v.Enabled, OwnerUserID: v.OwnerUserID, PaymentsConfigured: v.PaymentsConfigured()}, nil
+}
+
 // GetVendorBotBySpace returns the ENABLED vendor bot linked to the given
 // business/vendor Sneat space (VendorBotDbo.VendorSpaceID). This is the seam a
 // consuming product (e.g. ToGethered) uses to resolve which vendor bot serves
