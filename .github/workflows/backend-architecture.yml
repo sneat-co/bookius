@@ -18,7 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # Raise this baseline only; it records the post-extraction coverage floor.
-      MIN_COVERAGE: "45.0"
+      MIN_COVERAGE: "47.0"
+      MIN_BOTAPP_COVERAGE: "80.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -35,6 +36,17 @@ jobs:
               exit 1
             }
             printf "Total Go coverage %s%% meets the required %s%%\\n", actual, minimum
+          }'
+      - name: Enforce Bookius bot application service coverage floor
+        run: |
+          go test ./botapp -coverprofile=botapp-coverage.out
+          botapp_coverage="$(go tool cover -func=botapp-coverage.out | awk '/^total:/{gsub("%", "", $3); print $3}')"
+          awk -v actual="$botapp_coverage" -v minimum="$MIN_BOTAPP_COVERAGE" 'BEGIN {
+            if (actual + 0 < minimum + 0) {
+              printf "Bookius bot application coverage %s%% is below the required %s%%\\n", actual, minimum
+              exit 1
+            }
+            printf "Bookius bot application coverage %s%% meets the required %s%%\\n", actual, minimum
           }'
 
   backend:
