@@ -17,6 +17,7 @@ import (
 	"github.com/sneat-co/bookius/backend/const4bookius"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
+	bookiuscontract "github.com/sneat-co/ext-bookius/backend/facade4bookius"
 	"github.com/strongo/random"
 	"github.com/strongo/validation"
 )
@@ -182,6 +183,19 @@ func (f *Facade) GetVendorBotBySpace(ctx context.Context, vendorSpaceID string) 
 		}
 	}
 	return nil, fmt.Errorf("%w: for space %s", ErrVendorBotNotFound, vendorSpaceID)
+}
+
+// ResolveVendorBotBySpace implements the public Bookius contract without
+// exposing Bookius persistence models or sentinel errors to consumers.
+func (f *Facade) ResolveVendorBotBySpace(ctx context.Context, vendorSpaceID string) (bot bookiuscontract.VendorBot, ok bool, err error) {
+	vendorBot, err := f.GetVendorBotBySpace(ctx, vendorSpaceID)
+	if errors.Is(err, ErrVendorBotNotFound) {
+		return bookiuscontract.VendorBot{}, false, nil
+	}
+	if err != nil {
+		return bookiuscontract.VendorBot{}, false, err
+	}
+	return bookiuscontract.VendorBot{Code: vendorBot.Code}, true, nil
 }
 
 // ListEnabledVendorBots returns all vendor bot records where Enabled == true.
