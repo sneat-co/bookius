@@ -29,9 +29,16 @@ func TestGetVendorBotBySpace(t *testing.T) {
 	if got.Code != "AcmeEscapeBot" {
 		t.Fatalf("got %s, want AcmeEscapeBot", got.Code)
 	}
+	resolved, ok, err := f.ResolveVendorBotBySpace(ctx, "company~acme")
+	if err != nil || !ok || resolved.Code != "AcmeEscapeBot" {
+		t.Fatalf("ResolveVendorBotBySpace = (%+v, %v, %v)", resolved, ok, err)
+	}
 
 	if _, err = f.GetVendorBotBySpace(ctx, "company~nobody"); !errors.Is(err, ErrVendorBotNotFound) {
 		t.Fatalf("unknown space = %v, want ErrVendorBotNotFound", err)
+	}
+	if _, ok, err = f.ResolveVendorBotBySpace(ctx, "company~nobody"); err != nil || ok {
+		t.Fatalf("ResolveVendorBotBySpace unknown = (ok=%v, err=%v)", ok, err)
 	}
 	if _, err = f.GetVendorBotBySpace(ctx, ""); !errors.Is(err, ErrVendorBotNotFound) {
 		t.Fatalf("empty space = %v, want ErrVendorBotNotFound", err)

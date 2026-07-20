@@ -11,6 +11,10 @@ This repository is the private implementation repo scaffolded from
 `ext-bookius`, while the product idea and top-level feature spec live in
 `backstage`.
 
+The backend facade implements
+`ext-bookius/backend/facade4bookius.VendorBotResolver`; cross-extension
+consumers use that contract instead of importing Bookius storage models.
+
 ## Stack
 
 - Nx workspace
