@@ -5,12 +5,12 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 func TestGetVendorBotBySpace(t *testing.T) {
 	ctx := context.Background()
-	f := NewFacade(dalgo2memory.NewDB(), Options{})
+	f := NewFacade(sneatcoretesting.NewMemoryDB(), Options{})
 
 	mustRegister := func(code, space string) {
 		if err := f.RegisterVendorBot(ctx, RegisterVendorBotRequest{

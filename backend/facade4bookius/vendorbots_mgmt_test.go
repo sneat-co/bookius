@@ -5,12 +5,12 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 func TestRegisterWithoutProviderThenConnect(t *testing.T) {
 	ctx := context.Background()
-	f := NewFacade(dalgo2memory.NewDB(), Options{})
+	f := NewFacade(sneatcoretesting.NewMemoryDB(), Options{})
 
 	// Register a vendor bot WITHOUT a provider token (payments to be set up later).
 	if err := f.RegisterVendorBot(ctx, RegisterVendorBotRequest{
