@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 // testEnv bundles a facade over dalgo2memory with test helpers.
@@ -21,7 +21,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	fixedTime := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 	env := &testEnv{ctx: context.Background()}
-	env.f = NewFacade(dalgo2memory.NewDB(), Options{
+	env.f = NewFacade(sneatcoretesting.NewMemoryDB(), Options{
 		Now: func() time.Time { return fixedTime },
 		NewID: func() string {
 			env.seq++
