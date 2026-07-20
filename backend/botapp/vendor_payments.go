@@ -26,12 +26,16 @@ func (VendorPaymentService) LoadInvoice(ctx context.Context, commitmentID string
 	if err != nil {
 		return botcontract.Invoice{}, err
 	}
-	return botcontract.Invoice{
+	result := botcontract.Invoice{
 		CommitmentID: invoice.CommitmentID,
 		AmountCents:  invoice.AmountCents,
 		Currency:     invoice.Currency,
 		Description:  invoice.Description,
-	}, nil
+	}
+	if err = result.Validate(); err != nil {
+		return botcontract.Invoice{}, err
+	}
+	return result, nil
 }
 
 func (VendorPaymentService) SettlePayment(ctx context.Context, commitmentID, chargeID string, now time.Time) (botcontract.Settlement, error) {

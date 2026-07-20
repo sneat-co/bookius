@@ -8,10 +8,15 @@ import (
 	"github.com/sneat-co/bookius/backend/vendorpay"
 )
 
-type fakePaymentService struct{}
+type fakePaymentService struct {
+	invoice vendorpay.Invoice
+}
 
-func (fakePaymentService) LoadInvoice(_ context.Context, id string) (vendorpay.Invoice, error) {
-	return vendorpay.Invoice{CommitmentID: id, AmountCents: 1250, Currency: "EUR", Description: "Lunch"}, nil
+func (s fakePaymentService) LoadInvoice(_ context.Context, id string) (vendorpay.Invoice, error) {
+	if s.invoice.CommitmentID == "" {
+		s.invoice.CommitmentID = id
+	}
+	return s.invoice, nil
 }
 
 func (fakePaymentService) Settle(_ context.Context, id, _ string, _ time.Time) (vendorpay.SettleResult, error) {
@@ -19,7 +24,7 @@ func (fakePaymentService) Settle(_ context.Context, id, _ string, _ time.Time) (
 }
 
 func TestVendorPaymentService_MapsPaymentPortToBotContract(t *testing.T) {
-	vendorpay.SetService(fakePaymentService{})
+	vendorpay.SetService(fakePaymentService{invoice: vendorpay.Invoice{AmountCents: 1250, Currency: "EUR", Description: "Lunch"}})
 	service := NewVendorPaymentService()
 
 	id, err := service.CommitmentIDFromStartRef("outing-123")
@@ -39,5 +44,14 @@ func TestVendorPaymentService_MapsPaymentPortToBotContract(t *testing.T) {
 	}
 	if !settlement.AlreadyPaid {
 		t.Fatalf("unexpected settlement: %+v", settlement)
+	}
+}
+
+func TestVendorPaymentService_RejectsIncompleteInvoice(t *testing.T) {
+	vendorpay.SetService(fakePaymentService{invoice: vendorpay.Invoice{AmountCents: 1250, Description: "Lunch"}})
+
+	_, err := NewVendorPaymentService().LoadInvoice(context.Background(), "outing:123")
+	if err == nil {
+		t.Fatal("LoadInvoice() error = nil, want incomplete contract invoice to be rejected")
 	}
 }

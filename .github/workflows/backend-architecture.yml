@@ -81,4 +81,4 @@ jobs:
       goprivate_git_host: github.com/sneat-co
       tag_prefix: backend/v
       # Measured post-extraction at 47.6%. This floor may only increase.
-      min_test_coverage_percent: 47
+      min_test_coverage_percent: 47.5
