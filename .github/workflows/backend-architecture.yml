@@ -12,3 +12,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           ! rg -n 'github\\.com/sneat-co/(sneat-go|sneat-bots|paymentus)/|github\\.com/bots-go-framework/' backend
+
+  backend:
+    needs: dependency-direction
+    uses: strongo/cicd/.github/workflows/workflow.yml@main
+    permissions:
+      contents: write
+    secrets:
+      GH_TOKEN: ${{ secrets.SNEAT_CI_READWRITE_TOKEN }}
+    with:
+      working_directory: backend
+      GOPRIVATE: github.com/sneat-co
+      goprivate_git_host: github.com/sneat-co
+      tag_prefix: backend/v
