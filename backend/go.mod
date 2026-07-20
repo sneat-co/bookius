@@ -4,7 +4,7 @@ go 1.26
 
 require (
 	github.com/dal-go/dalgo v0.63.0
-	github.com/sneat-co/ext-bookius/backend v0.0.2
+	github.com/sneat-co/ext-bookius/backend v0.0.3
 	github.com/sneat-co/sneat-go-core v0.60.2
 	github.com/strongo/logus v0.4.1
 	github.com/strongo/random v0.0.1

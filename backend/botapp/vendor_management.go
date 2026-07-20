@@ -6,25 +6,8 @@ import (
 	"context"
 
 	"github.com/sneat-co/bookius/backend/facade4bookius"
+	botcontract "github.com/sneat-co/ext-bookius/backend/botapp"
 )
-
-// VendorBotView is the delivery-safe vendor-bot projection. It intentionally
-// omits persistence records and secret references.
-type VendorBotView struct {
-	Code               string
-	Title              string
-	Enabled            bool
-	OwnerUserID        string
-	PaymentsConfigured bool
-}
-
-// VendorManagementService is the Bookius capability required by the hosted
-// vendor-bot management UI. Delivery adapters depend on this interface rather
-// than a database, facade constructor, or persistence model.
-type VendorManagementService interface {
-	GetVendorBotView(context.Context, string) (VendorBotView, error)
-	SetProviderToken(context.Context, string, string) error
-}
 
 // FacadeVendorManagementService adapts the Bookius facade to the neutral bot
 // application service. It is constructed by the host composition root after
@@ -39,12 +22,12 @@ func NewFacadeVendorManagementService(facade *facade4bookius.Facade) *FacadeVend
 }
 
 // GetVendorBotView returns a delivery-safe representation of a vendor bot.
-func (s *FacadeVendorManagementService) GetVendorBotView(ctx context.Context, code string) (VendorBotView, error) {
+func (s *FacadeVendorManagementService) GetVendorBotView(ctx context.Context, code string) (botcontract.VendorBotView, error) {
 	v, err := s.facade.GetVendorBotView(ctx, code)
 	if err != nil {
-		return VendorBotView{}, err
+		return botcontract.VendorBotView{}, err
 	}
-	return VendorBotView{
+	return botcontract.VendorBotView{
 		Code:               v.Code,
 		Title:              v.Title,
 		Enabled:            v.Enabled,
@@ -58,4 +41,4 @@ func (s *FacadeVendorManagementService) SetProviderToken(ctx context.Context, co
 	return s.facade.SetProviderToken(ctx, code, providerTokenRef)
 }
 
-var _ VendorManagementService = (*FacadeVendorManagementService)(nil)
+var _ botcontract.VendorManagementService = (*FacadeVendorManagementService)(nil)
