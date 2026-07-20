@@ -15,6 +15,14 @@ The backend facade implements
 `ext-bookius/backend/facade4bookius.VendorBotResolver`; cross-extension
 consumers use that contract instead of importing Bookius storage models.
 
+The Go implementation lives in [`backend/`](backend/README.md). VendorBot
+controller/view delivery lives in
+[`sneat-bots/extensions/bookius`](https://github.com/sneat-co/sneat-bots/tree/main/extensions/bookius).
+Sneat-Go is only the composition root that binds Bookius to concrete host and
+cross-extension infrastructure. The backend must not import another
+extension's concrete implementation; use `ext-<id>/backend` contracts or
+injected ports.
+
 ## Stack
 
 - Nx workspace
@@ -26,6 +34,7 @@ consumers use that contract instead of importing Bookius storage models.
 ## Layout
 
 ```text
+backend/              # Go application, facade, DAL/DBO and integration logic
 apps/
   bookius-app/        # Ionic app composition root
   bookius-app-e2e/    # Playwright smoke tests
