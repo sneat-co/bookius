@@ -1,0 +1,51 @@
+name: Backend architecture
+on:
+  pull_request:
+    paths: [backend/**, .github/workflows/backend-architecture.yml]
+  push:
+    branches: [main]
+    paths: [backend/**, .github/workflows/backend-architecture.yml]
+jobs:
+  dependency-direction:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          ! rg -n 'github\\.com/sneat-co/(sneat-go|sneat-bots|paymentus)/|github\\.com/bots-go-framework/' backend
+
+  backend-coverage:
+    needs: dependency-direction
+    runs-on: ubuntu-latest
+    env:
+      # Raise this baseline only; it records the post-extraction coverage floor.
+      MIN_COVERAGE: "45.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+      - name: Enforce Go test coverage floor
+        working-directory: backend
+        run: |
+          go test ./... -coverprofile=coverage.out
+          total_coverage="$(go tool cover -func=coverage.out | awk '/^total:/{gsub("%", "", $3); print $3}')"
+          awk -v actual="$total_coverage" -v minimum="$MIN_COVERAGE" 'BEGIN {
+            if (actual + 0 < minimum + 0) {
+              printf "Total Go coverage %s%% is below the required %s%%\\n", actual, minimum
+              exit 1
+            }
+            printf "Total Go coverage %s%% meets the required %s%%\\n", actual, minimum
+          }'
+
+  backend:
+    needs: [dependency-direction, backend-coverage]
+    uses: strongo/cicd/.github/workflows/workflow.yml@main
+    permissions:
+      contents: write
+    secrets:
+      GH_TOKEN: ${{ secrets.SNEAT_CI_READWRITE_TOKEN }}
+    with:
+      working_directory: backend
+      GOPRIVATE: github.com/sneat-co
+      goprivate_git_host: github.com/sneat-co
+      tag_prefix: backend/v
