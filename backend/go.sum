@@ -14,6 +14,8 @@ github.com/sneat-co/ext-bookius/backend v0.0.3 h1:7N4cyqZ6B2Xy5+DeYuTlkkOmK5QUH+
 github.com/sneat-co/ext-bookius/backend v0.0.3/go.mod h1:So8Qz7QdUyPVPpmdjdAK0s0x+V8zjQjKVhWIH1IyzlY=
 github.com/sneat-co/sneat-go-core v0.60.2 h1:xJDhFsOmIWkgZR8+vppAUWS8xyVhmQNwHZDGS13TfMY=
 github.com/sneat-co/sneat-go-core v0.60.2/go.mod h1:PmFzv71ciI4QQkKrzw9RgePRToXMoLYphtZZSHrG1Xw=
+github.com/sneat-co/sneat-go-core v0.60.3 h1:S/rc0Em28U8HcgcsxpvnsuvcEI3Bk2Z5BFYnJf7kFos=
+github.com/sneat-co/sneat-go-core v0.60.3/go.mod h1:PmFzv71ciI4QQkKrzw9RgePRToXMoLYphtZZSHrG1Xw=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/strongo/analytics v0.2.5 h1:wNobPTa5C9hQUembtVYEXHIGGBWO29H0iUhTicR9CEo=
