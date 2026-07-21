@@ -5,6 +5,17 @@ vendor-payment application APIs. Concrete Paymentus binding, HTTP registration,
 and bot-host registration are executable composition concerns. VendorBot
 controllers and rendered messages live in `sneat-bots/extensions/bookius`.
 
+## Extraction boundary
+
+- `facade4bookius` owns the DALgo key and typed record envelope used to persist
+  vendor records. Those types stay within Bookius's persistence boundary.
+- `botapp` exports only the `ext-bookius` value contracts consumed by bot
+  delivery; it never gives a bot a DALgo DB, query, session, or transaction.
+- `vendorpay.Service` is a Bookius-owned port. Sneat-Go selects and binds its
+  concrete cross-extension implementation in the executable composition root.
+- `vendorhosting` resolves opaque secret references. Sneat-Go turns its
+  resolved values into bot-framework settings and registers the profile.
+
 This module must not import Sneat-Go, Sneat-Bots, BotsFW, Telegram, or another
 product's concrete backend implementation.
 

@@ -1,9 +1,6 @@
-// Package vendorhosting is the sneat-go host layer that serves registered
-// vendor payment bots (bookius/backend VendorBotDbo) alongside the platform
-// bots — the multi-tenant hosting half of the vendor-payment-bots capability
-// (ADR 0010). It resolves the vendor's secret refs to real tokens via a
-// SecretResolver and merges the vendor bot settings into the framework's
-// BotSettingsBy.
+// Package vendorhosting is Bookius's vendor-hosting application service. It
+// resolves registered vendor payment bots' opaque secret references into host
+// settings. Sneat-Go owns the final bot-framework registration.
 package vendorhosting
 
 import (
