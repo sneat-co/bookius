@@ -70,7 +70,10 @@ jobs:
 
   backend:
     needs: [dependency-direction, backend-coverage]
-    uses: strongo/cicd/.github/workflows/workflow.yml@main
+    # Pin the reviewed revision. Following mutable `main` can introduce an
+    # action that the repository's explicit Actions allowlist rejects before
+    # GitHub starts any job.
+    uses: strongo/cicd/.github/workflows/workflow.yml@63952f8f48296bf5cbce9c91be579827b7b9cd06
     permissions:
       contents: write
     secrets:
