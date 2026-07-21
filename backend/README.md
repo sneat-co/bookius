@@ -25,3 +25,5 @@ The backend CI enforces a total Go test coverage floor of 47.5%. This is a
 numeric post-extraction baseline measured at 47.6%; it is non-decreasing, so
 future changes may raise the floor but must not lower it. The bot-application
 adapter also has its own 80.0% focused coverage floor.
+
+The same architecture and coverage checks run for every backend pull request.
