@@ -51,8 +51,13 @@ func StartRef(id string) (string, bool) {
 	return strings.ReplaceAll(id, ":", "-"), true
 }
 func CommitmentIDFromStartRef(ref string) (string, error) {
-	if ref == "" {
+	if ref == "" || strings.ContainsAny(ref, " /\\") {
 		return "", ErrMalformedRef
+	}
+	for _, r := range ref {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+			return "", ErrMalformedRef
+		}
 	}
 	return strings.ReplaceAll(ref, "-", ":"), nil
 }
