@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
+	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/const4bookius"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
@@ -118,7 +119,7 @@ func (f *Facade) RegisterVendorBot(ctx context.Context, req RegisterVendorBotReq
 		err := tx.Get(ctx, entry.Record)
 		isNew := false
 		if err != nil {
-			if !dal.IsNotFound(err) {
+			if !record.IsNotFound(err) {
 				return fmt.Errorf("get vendor bot: %w", err)
 			}
 			isNew = true
@@ -154,7 +155,7 @@ func (f *Facade) RegisterVendorBot(ctx context.Context, req RegisterVendorBotReq
 func (f *Facade) GetVendorBot(ctx context.Context, code string) (*models4bookius.VendorBotDbo, error) {
 	entry := dal4bookius.NewVendorBotEntry(code)
 	if err := f.db.Get(ctx, entry.Record); err != nil {
-		if dal.IsNotFound(err) {
+		if record.IsNotFound(err) {
 			return nil, fmt.Errorf("%w: %s", ErrVendorBotNotFound, code)
 		}
 		return nil, err
@@ -223,9 +224,9 @@ func (f *Facade) ResolveVendorBotBySpace(ctx context.Context, vendorSpaceID stri
 func (f *Facade) ListEnabledVendorBots(ctx context.Context) ([]dal4bookius.VendorBotEntry, error) {
 	q := dal.From(dal.NewRootCollectionRef(const4bookius.VendorBotsCollection, "")).
 		NewQuery().
-		SelectIntoRecord(func() dal.Record {
-			return dal.NewRecordWithData(
-				dal.NewIncompleteKey(const4bookius.VendorBotsCollection, reflect.String, nil),
+		SelectIntoRecord(func() record.Record {
+			return record.NewRecordWithData(
+				record.NewIncompleteKey(const4bookius.VendorBotsCollection, reflect.String, nil),
 				new(models4bookius.VendorBotDbo),
 			).SetError(nil)
 		})
@@ -257,7 +258,7 @@ func (f *Facade) SetProviderToken(ctx context.Context, code, providerTokenRef st
 	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		entry := dal4bookius.NewVendorBotEntry(code)
 		if err := tx.Get(ctx, entry.Record); err != nil {
-			if dal.IsNotFound(err) {
+			if record.IsNotFound(err) {
 				return fmt.Errorf("%w: %s", ErrVendorBotNotFound, code)
 			}
 			return err
@@ -278,7 +279,7 @@ func (f *Facade) SetVendorBotEnabled(ctx context.Context, code string, enabled b
 	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		entry := dal4bookius.NewVendorBotEntry(code)
 		if err := tx.Get(ctx, entry.Record); err != nil {
-			if dal.IsNotFound(err) {
+			if record.IsNotFound(err) {
 				return fmt.Errorf("%w: %s", ErrVendorBotNotFound, code)
 			}
 			return err

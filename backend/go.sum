@@ -2,8 +2,10 @@ github.com/RoaringBitmap/roaring/v2 v2.21.0 h1:RKVgkD+c9ouyCydF2PW/mztDyZTsb7ksa
 github.com/RoaringBitmap/roaring/v2 v2.21.0/go.mod h1:SfT3of9nYh3vis1dIbCj4Yw6KQGujTN+f345nrN/0JA=
 github.com/bits-and-blooms/bitset v1.24.4 h1:95H15Og1clikBrKr/DuzMXkQzECs1M6hhoGXLwLQOZE=
 github.com/bits-and-blooms/bitset v1.24.4/go.mod h1:7hO7Gc7Pp1vODcmWvKMRA9BNmbv6a/7QIWpPxHddWR8=
-github.com/dal-go/dalgo v0.63.0 h1:oBjfDH27y/CYQ/yeH+gfjBXeMnPQXT4CATnz7tXfIUg=
-github.com/dal-go/dalgo v0.63.0/go.mod h1:D24Vcd8SLqunLf27hXRkrC5uM8kTPBga6JVKbBuW9Tw=
+github.com/dal-go/dalgo v0.63.1 h1:GEJAGlNH5xGLdFasSIRrYdqGfd0+4A9DGQ843qJQbyA=
+github.com/dal-go/dalgo v0.63.1/go.mod h1:LtD5XVzb1kAdXaRcWVNy4F2ROC4fqR4jqD3q/GD4fJQ=
+github.com/dal-go/record v0.1.0 h1:hA4143oZwIgtBH/1BRTUEZMCpDfXQr3ONlVXX8USCNg=
+github.com/dal-go/record v0.1.0/go.mod h1:quwsVJTT0f6y3Mhx+yHpTobY7luX1M6kyO6fdJ/AFYE=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/mschoch/smat v0.2.0 h1:8imxQsjDm8yFEAVBe7azKmKSgzSkZXDuKkSq9374khM=
@@ -12,10 +14,8 @@ github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZb
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/sneat-co/ext-bookius/backend v0.0.3 h1:7N4cyqZ6B2Xy5+DeYuTlkkOmK5QUH+OF2zeeDH7k4aQ=
 github.com/sneat-co/ext-bookius/backend v0.0.3/go.mod h1:So8Qz7QdUyPVPpmdjdAK0s0x+V8zjQjKVhWIH1IyzlY=
-github.com/sneat-co/sneat-go-core v0.60.2 h1:xJDhFsOmIWkgZR8+vppAUWS8xyVhmQNwHZDGS13TfMY=
-github.com/sneat-co/sneat-go-core v0.60.2/go.mod h1:PmFzv71ciI4QQkKrzw9RgePRToXMoLYphtZZSHrG1Xw=
-github.com/sneat-co/sneat-go-core v0.60.3 h1:S/rc0Em28U8HcgcsxpvnsuvcEI3Bk2Z5BFYnJf7kFos=
-github.com/sneat-co/sneat-go-core v0.60.3/go.mod h1:PmFzv71ciI4QQkKrzw9RgePRToXMoLYphtZZSHrG1Xw=
+github.com/sneat-co/sneat-go-core v0.60.4 h1:td5D1oFefxVbA5UVU68+fEQSBZ3C39jieecxAdObmH8=
+github.com/sneat-co/sneat-go-core v0.60.4/go.mod h1:iiU41fDzW+E51mhQKp1hH6lvw6eLWZC0Nve9SbmbEJo=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/strongo/analytics v0.2.5 h1:wNobPTa5C9hQUembtVYEXHIGGBWO29H0iUhTicR9CEo=
