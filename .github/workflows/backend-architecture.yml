@@ -52,7 +52,7 @@ jobs:
       MIN_BOTAPP_COVERAGE: "80.0"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
       - name: Enforce Bookius bot application service coverage floor
