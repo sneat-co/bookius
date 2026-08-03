@@ -3,8 +3,8 @@ module github.com/sneat-co/bookius/backend
 go 1.26
 
 require (
-	github.com/dal-go/dalgo v0.64.2
-	github.com/dal-go/record v0.1.1
+	github.com/dal-go/dalgo v0.64.4
+	github.com/dal-go/record v0.1.2
 	github.com/sneat-co/ext-bookius/backend v0.0.3
 	github.com/sneat-co/sneat-go-core v0.60.4
 	github.com/strongo/logus v0.4.1
