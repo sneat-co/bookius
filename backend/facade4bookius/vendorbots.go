@@ -35,22 +35,27 @@ type Options struct {
 	Now func() time.Time
 	// NewID overrides webhook secret generation (tests); nil = random 32-char IDs.
 	NewID func() string
+	// CompetitionEntry composes the optional paid Competition Entry ports. A
+	// missing dependency leaves the path fail-closed rather than using test data.
+	CompetitionEntry CompetitionEntryOptions
 }
 
 // Facade is the Bookius application service. Construct with NewFacade; the
 // zero-value is not usable.
 type Facade struct {
-	db    dal.DB
-	now   func() time.Time
-	newID func() string
+	db               dal.DB
+	now              func() time.Time
+	newID            func() string
+	competitionEntry CompetitionEntryOptions
 }
 
 // NewFacade constructs the Bookius application facade.
 func NewFacade(db dal.DB, o Options) *Facade {
 	f := &Facade{
-		db:    db,
-		now:   o.Now,
-		newID: o.NewID,
+		db:               db,
+		now:              o.Now,
+		newID:            o.NewID,
+		competitionEntry: o.CompetitionEntry,
 	}
 	if f.now == nil {
 		f.now = time.Now

@@ -8,4 +8,8 @@ const (
 	// VendorBotsCollection holds vendor bot registration records.
 	// Records are keyed by the bot's Code (Telegram username without @).
 	VendorBotsCollection = "bookiusVendorBots"
+	// CompetitionEntryTargetsCollection is Bookius' single capacity authority
+	// for Book Online competition entries.
+	CompetitionEntryTargetsCollection      = "bookiusCompetitionEntryTargets"
+	CompetitionEntryReservationsCollection = "bookiusCompetitionEntryReservations"
 )
