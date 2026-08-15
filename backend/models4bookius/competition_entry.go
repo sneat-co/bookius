@@ -11,23 +11,57 @@ import (
 type CompetitionEntryTargetDbo struct {
 	Capacity          int               `json:"capacity" firestore:"capacity"`
 	ActiveReservation map[string]string `json:"activeReservation" firestore:"activeReservation"`
-	HeldReservation   map[string]string `json:"heldReservation" firestore:"heldReservation"`
+	// OccupiedReservation counts held, checkout-ready and confirmed bookings.
+	OccupiedReservation map[string]string `json:"occupiedReservation" firestore:"occupiedReservation"`
+	// HeldReservation is retained while commands transition incrementally to
+	// OccupiedReservation; it is removed once all command tests use occupancy.
+	HeldReservation map[string]string `json:"heldReservation,omitempty" firestore:"heldReservation,omitempty"`
+}
+
+type CompetitionEntryRequestDbo struct {
+	ReservationID string `json:"reservationID" firestore:"reservationID"`
+	Fingerprint   string `json:"fingerprint" firestore:"fingerprint"`
+}
+
+type CompetitionEntrySettlementReceiptDbo struct {
+	Fingerprint string `json:"fingerprint" firestore:"fingerprint"`
+	Completed   bool   `json:"completed" firestore:"completed"`
+}
+
+type CompetitionEntryCancellationAuditDbo struct {
+	CommandID                string    `json:"commandID" firestore:"commandID"`
+	Origin                   string    `json:"origin" firestore:"origin"`
+	ActorReference           string    `json:"actorReference" firestore:"actorReference"`
+	ActorAuthorityEvidence   string    `json:"actorAuthorityEvidence" firestore:"actorAuthorityEvidence"`
+	Reason                   string    `json:"reason" firestore:"reason"`
+	CurrentTournamentVersion uint32    `json:"currentTournamentVersion" firestore:"currentTournamentVersion"`
+	RegistrationLocked       bool      `json:"registrationLocked" firestore:"registrationLocked"`
+	RefundAuthorized         bool      `json:"refundAuthorized" firestore:"refundAuthorized"`
+	AuthoriserReference      string    `json:"authoriserReference,omitempty" firestore:"authoriserReference,omitempty"`
+	AuthorityEvidence        string    `json:"authorityEvidence" firestore:"authorityEvidence"`
+	ValidatedAt              time.Time `json:"validatedAt" firestore:"validatedAt"`
 }
 
 // CompetitionEntryReservationDbo persists only opaque provider references,
 // never payment credentials. Settlement and command IDs make delivery replay
 // safe without relying on browser state.
 type CompetitionEntryReservationDbo struct {
-	Reservation        bookiusdto.CompetitionEntryReservation `json:"reservation" firestore:"reservation"`
-	PayerReference     string                                 `json:"payerReference" firestore:"payerReference"`
-	TargetID           string                                 `json:"targetID" firestore:"targetID"`
-	RequiresApproval   bool                                   `json:"requiresApproval" firestore:"requiresApproval"`
-	RegistrationLocked bool                                   `json:"registrationLocked" firestore:"registrationLocked"`
-	ChargeReference    string                                 `json:"chargeReference,omitempty" firestore:"chargeReference,omitempty"`
-	CheckoutURL        string                                 `json:"checkoutURL,omitempty" firestore:"checkoutURL,omitempty"`
-	RefundReference    string                                 `json:"refundReference,omitempty" firestore:"refundReference,omitempty"`
-	SettlementIDs      map[string]bool                        `json:"settlementIDs,omitempty" firestore:"settlementIDs,omitempty"`
-	CommandIDs         map[string]bool                        `json:"commandIDs,omitempty" firestore:"commandIDs,omitempty"`
-	CreatedAt          time.Time                              `json:"createdAt" firestore:"createdAt"`
-	UpdatedAt          time.Time                              `json:"updatedAt" firestore:"updatedAt"`
+	Reservation           bookiusdto.CompetitionEntryReservation          `json:"reservation" firestore:"reservation"`
+	PayerReference        string                                          `json:"payerReference" firestore:"payerReference"`
+	TargetID              string                                          `json:"targetID" firestore:"targetID"`
+	RequiresApproval      bool                                            `json:"requiresApproval" firestore:"requiresApproval"`
+	RegistrationLocked    bool                                            `json:"registrationLocked" firestore:"registrationLocked"`
+	CheckoutAttemptID     string                                          `json:"checkoutAttemptID,omitempty" firestore:"checkoutAttemptID,omitempty"`
+	ChargeReference       string                                          `json:"chargeReference,omitempty" firestore:"chargeReference,omitempty"`
+	CheckoutURL           string                                          `json:"checkoutURL,omitempty" firestore:"checkoutURL,omitempty"`
+	RefundReference       string                                          `json:"refundReference,omitempty" firestore:"refundReference,omitempty"`
+	CheckoutLastError     string                                          `json:"checkoutLastError,omitempty" firestore:"checkoutLastError,omitempty"`
+	ConfirmationLastError string                                          `json:"confirmationLastError,omitempty" firestore:"confirmationLastError,omitempty"`
+	RefundLastError       string                                          `json:"refundLastError,omitempty" firestore:"refundLastError,omitempty"`
+	SettlementReceipts    map[string]CompetitionEntrySettlementReceiptDbo `json:"settlementReceipts,omitempty" firestore:"settlementReceipts,omitempty"`
+	SettlementIDs         map[string]bool                                 `json:"settlementIDs,omitempty" firestore:"settlementIDs,omitempty"`
+	CommandIDs            map[string]bool                                 `json:"commandIDs,omitempty" firestore:"commandIDs,omitempty"`
+	CancellationAudit     *CompetitionEntryCancellationAuditDbo           `json:"cancellationAudit,omitempty" firestore:"cancellationAudit,omitempty"`
+	CreatedAt             time.Time                                       `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt             time.Time                                       `json:"updatedAt" firestore:"updatedAt"`
 }

@@ -12,4 +12,7 @@ const (
 	// for Book Online competition entries.
 	CompetitionEntryTargetsCollection      = "bookiusCompetitionEntryTargets"
 	CompetitionEntryReservationsCollection = "bookiusCompetitionEntryReservations"
+	CompetitionEntryRequestsCollection     = "bookiusCompetitionEntryRequests"
+	CompetitionEntryCommandsCollection     = "bookiusCompetitionEntryCommands"
+	CompetitionEntrySettlementsCollection  = "bookiusCompetitionEntrySettlements"
 )
