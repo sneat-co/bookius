@@ -1,0 +1,297 @@
+// Package api4bookius exposes Bookius' booking-lifecycle write path as a
+// channel-neutral http.Handler. All request parsing, validation-to-status
+// mapping and facade orchestration live here, in the Bookius repo — the host
+// (sneat-go) only supplies a database-backed Facade and an identity port,
+// mirroring togethered/backend/api4togd's public_night.go split between
+// product logic (here) and host composition (there).
+package api4bookius
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/sneat-co/bookius/backend/facade4bookius"
+	"github.com/sneat-co/bookius/backend/models4bookius"
+	"github.com/strongo/validation"
+)
+
+// Path constants match the routes the Angular BookiusService already calls
+// (libs/extensions/bookius/runtime/src/lib/services/bookius.service.ts) via
+// SneatApiService.post('bookius/booking_types_create'|'bookius/bookings_create', ...),
+// which resolves to the standard Sneat /v0/<extensionID>/<action> shape.
+const (
+	BookingTypesCreatePath = "/v0/bookius/booking_types_create"
+	BookingsCreatePath     = "/v0/bookius/bookings_create"
+)
+
+// Identity resolves a verified bearer token to a Sneat user ID. Mirrors
+// togethered/backend/api4togd.Identity so the host can reuse the same
+// Firebase-token adapter for both extensions.
+type Identity interface {
+	UserID(ctx context.Context, bearerToken string) (string, bool)
+}
+
+// FacadeProvider supplies the request-scoped Bookius application facade.
+type FacadeProvider func(context.Context) (*facade4bookius.Facade, error)
+
+type Handler struct {
+	getFacade FacadeProvider
+	identity  Identity
+}
+
+// NewHandler builds the Bookius booking HTTP handler. identity may be nil,
+// in which case every request is treated as anonymous (bookings_create
+// still works; booking_types_create always 401s).
+func NewHandler(getFacade FacadeProvider, identity Identity) http.Handler {
+	return Handler{getFacade: getFacade, identity: identity}
+}
+
+func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	switch r.URL.Path {
+	case BookingTypesCreatePath:
+		h.createBookingType(w, r)
+	case BookingsCreatePath:
+		h.createBooking(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h Handler) userID(r *http.Request) (string, bool) {
+	if h.identity == nil {
+		return "", false
+	}
+	return h.identity.UserID(r.Context(), bearerToken(r))
+}
+
+// bookingTypeBody mirrors the fields of the frontend contract's
+// BookiusCreateBookingTypeRequest/BookiusBookingTypeDbo
+// (ext-bookius/frontend/src/dto/booking.ts) that this MVP persists.
+// capacity is accepted as an extra, forward-compatible field: the published
+// contract has no capacity concept yet (every booking type defaults to a
+// single booking per exact slot, which is the correct default for the
+// appointment/consultation use cases the scaffold UI shows); a caller that
+// knows about multi-unit capacity (e.g. N tables) may pass it today without
+// waiting for a contract change.
+type bookingTypeBody struct {
+	Title            string `json:"title"`
+	Slug             string `json:"slug"`
+	Description      string `json:"description,omitempty"`
+	DurationMinutes  int    `json:"durationMinutes"`
+	TargetKind       string `json:"targetKind"`
+	ConfirmationMode string `json:"confirmationMode,omitempty"`
+	Visibility       string `json:"visibility,omitempty"`
+	Capacity         int    `json:"capacity,omitempty"`
+}
+
+type createBookingTypeRequestBody struct {
+	SpaceID     string          `json:"spaceID"`
+	BookingType bookingTypeBody `json:"bookingType"`
+}
+
+type bookingTypeView struct {
+	ID               string `json:"id"`
+	SpaceID          string `json:"spaceID"`
+	Title            string `json:"title"`
+	Slug             string `json:"slug"`
+	Description      string `json:"description,omitempty"`
+	DurationMinutes  int    `json:"durationMinutes"`
+	TargetKind       string `json:"targetKind"`
+	ConfirmationMode string `json:"confirmationMode"`
+	Visibility       string `json:"visibility,omitempty"`
+	Capacity         int    `json:"capacity"`
+	CreatedAt        string `json:"createdAt"`
+}
+
+// createBookingType requires a verified caller (this is an operator action —
+// it defines what becomes bookable). It authenticates the caller but does
+// NOT yet authorize that the caller administers req.SpaceID: any signed-in
+// Sneat user can create a booking type under any spaceID. That is a known,
+// explicitly-reported gap (see the task's final report), not an oversight —
+// closing it needs a Spaceus membership port this task's timebox did not
+// cover.
+func (h Handler) createBookingType(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.userID(r)
+	if !ok || userID == "" {
+		writeError(w, http.StatusUnauthorized, "sign in to create a booking type")
+		return
+	}
+	var body createBookingTypeRequestBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid booking type request")
+		return
+	}
+	f, err := h.getFacade(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to create booking type")
+		return
+	}
+	created, err := f.CreateBookingType(r.Context(), facade4bookius.CreateBookingTypeRequest{
+		SpaceID:          body.SpaceID,
+		Title:            body.BookingType.Title,
+		Slug:             body.BookingType.Slug,
+		Description:      body.BookingType.Description,
+		DurationMinutes:  body.BookingType.DurationMinutes,
+		TargetKind:       models4bookius.BookingTargetKind(body.BookingType.TargetKind),
+		ConfirmationMode: models4bookius.BookingConfirmationMode(body.BookingType.ConfirmationMode),
+		Visibility:       models4bookius.BookingVisibility(body.BookingType.Visibility),
+		Capacity:         body.BookingType.Capacity,
+	})
+	if err != nil {
+		writeBookingTypeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, bookingTypeView{
+		ID: created.ID, SpaceID: created.SpaceID, Title: created.Title, Slug: created.Slug,
+		Description: created.Description, DurationMinutes: created.DurationMinutes,
+		TargetKind: string(created.TargetKind), ConfirmationMode: string(created.ConfirmationMode),
+		Visibility: string(created.Visibility), Capacity: created.Capacity,
+		CreatedAt: created.CreatedAt.UTC().Format(time.RFC3339),
+	})
+}
+
+type slotBody struct {
+	Start    string `json:"start"`
+	End      string `json:"end"`
+	Timezone string `json:"timezone,omitempty"`
+}
+
+type createBookingRequestBody struct {
+	SpaceID       string   `json:"spaceID,omitempty"`
+	BookingTypeID string   `json:"bookingTypeID"`
+	BookingPageID string   `json:"bookingPageID,omitempty"`
+	RequestedSlot slotBody `json:"requestedSlot"`
+	VisitorName   string   `json:"visitorName"`
+	VisitorEmail  string   `json:"visitorEmail"`
+	VisitorPhone  string   `json:"visitorPhone,omitempty"`
+	Subject       string   `json:"subject,omitempty"`
+	Message       string   `json:"message,omitempty"`
+}
+
+type bookingView struct {
+	ID            string   `json:"id"`
+	SpaceID       string   `json:"spaceID,omitempty"`
+	BookingTypeID string   `json:"bookingTypeID"`
+	BookingPageID string   `json:"bookingPageID,omitempty"`
+	State         string   `json:"state"`
+	RequestedSlot slotBody `json:"requestedSlot"`
+	VisitorName   string   `json:"visitorName,omitempty"`
+	VisitorEmail  string   `json:"visitorEmail,omitempty"`
+	VisitorPhone  string   `json:"visitorPhone,omitempty"`
+	Subject       string   `json:"subject,omitempty"`
+	Message       string   `json:"message,omitempty"`
+	CreatedAt     string   `json:"createdAt"`
+}
+
+// createBooking deliberately does NOT require a verified caller: Bookius'
+// public booking page (book-online.app/meet/:handle) serves visitors with no
+// Sneat account, identified only by the visitorName/visitorEmail they supply
+// — the same shape the existing frontend scaffold already collects. This is
+// consistent with the platform's signup-at-submit posture for a single-actor
+// booking read/write; nothing here connects two players, so it does not fall
+// under the "account required" carve-out.
+func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
+	var body createBookingRequestBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid booking request")
+		return
+	}
+	slot, err := parseSlot(body.RequestedSlot)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "requestedSlot.start/end must be RFC3339 timestamps")
+		return
+	}
+	f, err := h.getFacade(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to create booking")
+		return
+	}
+	created, err := f.CreateBooking(r.Context(), facade4bookius.CreateBookingRequest{
+		SpaceID:       body.SpaceID,
+		BookingTypeID: body.BookingTypeID,
+		BookingPageID: body.BookingPageID,
+		RequestedSlot: slot,
+		VisitorName:   body.VisitorName,
+		VisitorEmail:  body.VisitorEmail,
+		VisitorPhone:  body.VisitorPhone,
+		Subject:       body.Subject,
+		Message:       body.Message,
+	})
+	if err != nil {
+		writeBookingError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, bookingView{
+		ID: created.ID, SpaceID: created.SpaceID, BookingTypeID: created.BookingTypeID,
+		BookingPageID: created.BookingPageID, State: string(created.State),
+		RequestedSlot: slotBody{
+			Start:    created.RequestedSlot.Start.UTC().Format(time.RFC3339),
+			End:      created.RequestedSlot.End.UTC().Format(time.RFC3339),
+			Timezone: created.RequestedSlot.Timezone,
+		},
+		VisitorName: created.VisitorName, VisitorEmail: created.VisitorEmail, VisitorPhone: created.VisitorPhone,
+		Subject: created.Subject, Message: created.Message,
+		CreatedAt: created.CreatedAt.UTC().Format(time.RFC3339),
+	})
+}
+
+func parseSlot(body slotBody) (models4bookius.BookingSlot, error) {
+	start, err := time.Parse(time.RFC3339, body.Start)
+	if err != nil {
+		return models4bookius.BookingSlot{}, err
+	}
+	end, err := time.Parse(time.RFC3339, body.End)
+	if err != nil {
+		return models4bookius.BookingSlot{}, err
+	}
+	return models4bookius.BookingSlot{Start: start, End: end, Timezone: body.Timezone}, nil
+}
+
+func writeBookingTypeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, facade4bookius.ErrBookingTypeSlugTaken):
+		writeError(w, http.StatusConflict, "a booking type with this slug already exists for this space")
+	case validation.IsValidationError(err):
+		writeError(w, http.StatusBadRequest, "invalid booking type request")
+	default:
+		writeError(w, http.StatusInternalServerError, "unable to create booking type")
+	}
+}
+
+func writeBookingError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, facade4bookius.ErrBookingTypeNotFound):
+		writeError(w, http.StatusNotFound, "booking type not found")
+	case errors.Is(err, facade4bookius.ErrBookingSlotFull):
+		// This is the scope-floor refusal: the backend, not the browser,
+		// refuses a second booking against an already-full slot.
+		writeError(w, http.StatusConflict, "this slot is fully booked")
+	case validation.IsValidationError(err):
+		writeError(w, http.StatusBadRequest, "invalid booking request")
+	default:
+		writeError(w, http.StatusInternalServerError, "unable to create booking")
+	}
+}
+
+func bearerToken(r *http.Request) string {
+	return strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

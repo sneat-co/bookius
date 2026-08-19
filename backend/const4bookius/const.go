@@ -15,4 +15,18 @@ const (
 	CompetitionEntryRequestsCollection     = "bookiusCompetitionEntryRequests"
 	CompetitionEntryCommandsCollection     = "bookiusCompetitionEntryCommands"
 	CompetitionEntrySettlementsCollection  = "bookiusCompetitionEntrySettlements"
+
+	// BookingTypesCollection holds bookable-offering definitions
+	// (e.g. "Table for 4, Monday board games night").
+	BookingTypesCollection = "bookiusBookingTypes"
+	// BookingTypeSlugsCollection is the atomic (spaceID, slug) uniqueness index
+	// for booking types: a composite-key document, never queried, only
+	// inserted-or-conflicts inside the same transaction as the type itself.
+	BookingTypeSlugsCollection = "bookiusBookingTypeSlugs"
+	// BookingsCollection holds individual booking records.
+	BookingsCollection = "bookiusBookings"
+	// BookingSlotTargetsCollection is Bookius' capacity authority for booking
+	// slots: one document per (bookingTypeID, exact requested slot), holding
+	// the live occupancy that CreateBooking checks and updates atomically.
+	BookingSlotTargetsCollection = "bookiusBookingSlotTargets"
 )
