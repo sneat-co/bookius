@@ -147,11 +147,3 @@ type BookingSlotTargetDbo struct {
 	// slot's capacity. Its length is the live occupancy count.
 	OccupiedBookings map[string]bool `json:"occupiedBookings" firestore:"occupiedBookings"`
 }
-
-// BookingTypeSlugDbo is the atomic (spaceID, slug) uniqueness claim for a
-// booking type. It is never queried — CreateBookingType inserts it in the
-// same transaction as the type itself, so a duplicate slug conflicts on
-// insert rather than racing a query.
-type BookingTypeSlugDbo struct {
-	BookingTypeID string `json:"bookingTypeID" firestore:"bookingTypeID"`
-}
