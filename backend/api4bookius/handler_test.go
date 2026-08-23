@@ -77,6 +77,31 @@ func TestCreateBookingType_HappyPath(t *testing.T) {
 	}
 }
 
+func TestCreateBookingType_DuplicateSlugIs409(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{userID: "user-1", ok: true})
+	body := createBookingTypeRequestBody{
+		SpaceID:     "space-1",
+		BookingType: bookingTypeBody{Title: "Table for 4", Slug: "table-4", DurationMinutes: 60, TargetKind: "table"},
+	}
+	first := post(t, h, BookingTypesCreatePath, body, "token")
+	if first.Code != http.StatusCreated {
+		t.Fatalf("expected first create to succeed with 201, got %d: %s", first.Code, first.Body.String())
+	}
+	second := post(t, h, BookingTypesCreatePath, body, "token")
+	if second.Code != http.StatusConflict {
+		t.Fatalf("expected duplicate slug to be refused with 409, got %d: %s", second.Code, second.Body.String())
+	}
+	var errBody map[string]string
+	if err := json.Unmarshal(second.Body.Bytes(), &errBody); err != nil {
+		t.Fatal(err)
+	}
+	// The external contract is unchanged by the migration onto the shared
+	// slugs package: same status code, same response body.
+	if want := "a booking type with this slug already exists for this space"; errBody["error"] != want {
+		t.Fatalf("expected error message %q, got %+v", want, errBody)
+	}
+}
+
 func TestCreateBooking_NoAuthRequired_AndSecondBookingOnFullSlotIsRefused(t *testing.T) {
 	h := newTestHandler(t, stubIdentity{})
 	typeRec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{

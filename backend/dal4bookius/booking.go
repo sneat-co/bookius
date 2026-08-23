@@ -9,9 +9,6 @@ import (
 // BookingTypeEntry is a booking-type record with its ID and dalgo key.
 type BookingTypeEntry = record.DataWithID[string, *models4bookius.BookingTypeDbo]
 
-// BookingTypeSlugEntry is the (spaceID, slug) uniqueness claim entry.
-type BookingTypeSlugEntry = record.DataWithID[string, *models4bookius.BookingTypeSlugDbo]
-
 // BookingEntry is a single booking record with its ID and dalgo key.
 type BookingEntry = record.DataWithID[string, *models4bookius.BookingDbo]
 
@@ -24,16 +21,6 @@ func NewBookingTypeEntry(id string) (entry BookingTypeEntry) {
 	key := record.NewKeyWithID(const4bookius.BookingTypesCollection, id)
 	entry.ID, entry.FullID, entry.Key = id, id, key
 	entry.Data = new(models4bookius.BookingTypeDbo)
-	entry.Record = record.NewRecordWithData(key, entry.Data)
-	return
-}
-
-// NewBookingTypeSlugEntry builds an empty slug-claim entry for the given
-// composite key (see BookingTypeSlugKey).
-func NewBookingTypeSlugEntry(compositeKey string) (entry BookingTypeSlugEntry) {
-	key := record.NewKeyWithID(const4bookius.BookingTypeSlugsCollection, compositeKey)
-	entry.ID, entry.FullID, entry.Key = compositeKey, compositeKey, key
-	entry.Data = new(models4bookius.BookingTypeSlugDbo)
 	entry.Record = record.NewRecordWithData(key, entry.Data)
 	return
 }

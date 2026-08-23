@@ -12,6 +12,7 @@ import (
 	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
+	"github.com/sneat-co/sneat-go-core/slugs"
 	"github.com/strongo/validation"
 )
 
@@ -72,9 +73,26 @@ type BookingType struct {
 	models4bookius.BookingTypeDbo
 }
 
+// bookingTypeSlugTargetKind is the slugs.TargetKind every booking-type claim
+// is made under. It has no meaning to the slugs package itself — see
+// slugs.TargetKind's doc comment — it just lets Resolve/Enumerate report
+// back what kind of thing a claim in this namespace shape names.
+const bookingTypeSlugTargetKind slugs.TargetKind = "bookingType"
+
+// bookingTypeSlugNamespace scopes booking-type slug uniqueness to one space.
+// "bookius:bookingType:<spaceID>" is the exact namespace Decision 0001 in
+// sneat-go-core (spec/decisions/0001-slug-claims.md) records for this case.
+func bookingTypeSlugNamespace(spaceID string) slugs.Namespace {
+	return slugs.Namespace("bookius:bookingType:" + spaceID)
+}
+
 // CreateBookingType persists a new bookable offering. The (SpaceID, Slug)
-// pair is claimed atomically in the same transaction as the type record, so
-// two concurrent creates with the same slug never both succeed.
+// pair is claimed atomically — via the shared sneat-go-core slugs package,
+// namespaced per space — in the same transaction as the type record, so two
+// concurrent creates with the same slug never both succeed, and a claim that
+// gets made never survives a transaction that then fails for any other
+// reason: slugs.Claim takes this call's own tx rather than opening one of
+// its own.
 func (f *Facade) CreateBookingType(ctx context.Context, req CreateBookingTypeRequest) (BookingType, error) {
 	if err := req.validate(); err != nil {
 		return BookingType{}, err
@@ -89,19 +107,37 @@ func (f *Facade) CreateBookingType(ctx context.Context, req CreateBookingTypeReq
 	}
 	now := f.now()
 	id := f.newID()
-	slugKey := bookingTypeSlugKey(req.SpaceID, req.Slug)
 	var result BookingType
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		slugEntry := dal4bookius.NewBookingTypeSlugEntry(slugKey)
-		if err := tx.Get(ctx, slugEntry.Record); err == nil {
-			return ErrBookingTypeSlugTaken
-		} else if !record.IsNotFound(err) {
-			return fmt.Errorf("get booking type slug claim: %w", err)
+		claimedSlug, err := slugs.Claim(ctx, tx, bookingTypeSlugNamespace(req.SpaceID), req.Slug, id, bookingTypeSlugTargetKind)
+		if err != nil {
+			switch {
+			case slugs.IsSlugTaken(err):
+				// Preserve the external contract: api4bookius still maps
+				// this sentinel to HTTP 409, unchanged by the migration onto
+				// the shared package.
+				return ErrBookingTypeSlugTaken
+			case slugs.IsSlugReserved(err):
+				// New failure mode the hand-rolled index never had: the base
+				// reserved-word list (new, edit, admin, api, ...) now refuses
+				// a handful of slugs bookius previously allowed. Reported as
+				// a validation error (HTTP 400 via writeBookingTypeError),
+				// distinct from "taken", per the slugs package's own
+				// contract.
+				return validation.NewErrBadRequestFieldValue("slug", "this slug is reserved and cannot be used")
+			default:
+				return fmt.Errorf("claim booking type slug: %w", err)
+			}
 		}
 		entry := dal4bookius.NewBookingTypeEntry(id)
 		entry.Data.SpaceID = req.SpaceID
 		entry.Data.Title = req.Title
-		entry.Data.Slug = req.Slug
+		// claimedSlug is the normalised form slugs.Claim actually claimed
+		// (see slugs.Normalize) — storing it, rather than req.Slug verbatim,
+		// keeps the record's slug field and the claim's document ID the same
+		// string, which is what lets the record answer targetID -> slug for
+		// canonical URLs without a second normalisation step.
+		entry.Data.Slug = string(claimedSlug)
 		entry.Data.Description = req.Description
 		entry.Data.DurationMinutes = req.DurationMinutes
 		entry.Data.TargetKind = req.TargetKind
@@ -115,10 +151,6 @@ func (f *Facade) CreateBookingType(ctx context.Context, req CreateBookingTypeReq
 		}
 		if err := tx.Insert(ctx, entry.Record); err != nil {
 			return fmt.Errorf("insert booking type: %w", err)
-		}
-		slugEntry.Data.BookingTypeID = id
-		if err := tx.Insert(ctx, slugEntry.Record); err != nil {
-			return fmt.Errorf("insert booking type slug claim: %w", err)
 		}
 		result = BookingType{ID: id, BookingTypeDbo: *entry.Data}
 		return nil
@@ -262,11 +294,6 @@ func (f *Facade) GetBooking(ctx context.Context, id string) (Booking, error) {
 		return Booking{}, err
 	}
 	return Booking{ID: id, BookingDbo: *entry.Data}, nil
-}
-
-func bookingTypeSlugKey(spaceID, slug string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{spaceID, slug}, "\x00")))
-	return hex.EncodeToString(sum[:])
 }
 
 func bookingSlotTargetKey(bookingTypeID string, slot models4bookius.BookingSlot) string {

@@ -18,11 +18,12 @@ const (
 
 	// BookingTypesCollection holds bookable-offering definitions
 	// (e.g. "Table for 4, Monday board games night").
+	//
+	// The (spaceID, slug) uniqueness index that used to live here as a
+	// dedicated BookingTypeSlugsCollection has been migrated onto the shared
+	// github.com/sneat-co/sneat-go-core/slugs package, namespaced
+	// "bookius:bookingType:<spaceID>" — see facade4bookius.CreateBookingType.
 	BookingTypesCollection = "bookiusBookingTypes"
-	// BookingTypeSlugsCollection is the atomic (spaceID, slug) uniqueness index
-	// for booking types: a composite-key document, never queried, only
-	// inserted-or-conflicts inside the same transaction as the type itself.
-	BookingTypeSlugsCollection = "bookiusBookingTypeSlugs"
 	// BookingsCollection holds individual booking records.
 	BookingsCollection = "bookiusBookings"
 	// BookingSlotTargetsCollection is Bookius' capacity authority for booking

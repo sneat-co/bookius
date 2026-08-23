@@ -9,7 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dal-go/dalgo/adapters/dalgo2memory"
+	"github.com/dal-go/dalgo/dal"
+	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
+	"github.com/sneat-co/sneat-go-core/slugs"
 	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
@@ -110,6 +114,95 @@ func TestCreateBookingType_SameSlugDifferentSpaceIsAllowed(t *testing.T) {
 	req.SpaceID = "space-2"
 	if _, err := f.CreateBookingType(context.Background(), req); err != nil {
 		t.Fatalf("expected slug reuse across spaces to succeed, got %v", err)
+	}
+}
+
+// TestCreateBookingType_ClaimsSlugInSharedSlugsPackage proves the migration
+// actually landed the claim in the shared sneat-go-core slugs package's own
+// storage (namespace "bookius:bookingType:<spaceID>"), not just that the
+// BookingTypeDbo's own Slug field got set. Before this migration there was
+// no way to observe this independently of the hash-keyed legacy collection.
+func TestCreateBookingType_ClaimsSlugInSharedSlugsPackage(t *testing.T) {
+	now := time.Now()
+	f := newBookingTestFacade(&now)
+	bt, err := f.CreateBookingType(context.Background(), bookingTypeRequest("table-4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := slugs.Resolve(context.Background(), f.db, bookingTypeSlugNamespace(bt.SpaceID), "table-4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.TargetID != bt.ID {
+		t.Fatalf("expected the claim to point at booking type %s, got %s", bt.ID, info.TargetID)
+	}
+	if info.TargetKind != bookingTypeSlugTargetKind {
+		t.Fatalf("expected target kind %q, got %q", bookingTypeSlugTargetKind, info.TargetKind)
+	}
+}
+
+// TestCreateBookingType_SlugClaimRollsBackWithTheBookingTypeOnTxFailure is
+// the migration's central proof: slugs.Claim writes into the SAME
+// transaction CreateBookingType uses for the type record, per Decision
+// 0001's "claim-joins-the-caller-transaction" requirement. This forces the
+// booking type's own insert to fail (by pre-planting a record at the ID the
+// facade's deterministic test ID generator is about to hand out) AFTER the
+// slug claim has already succeeded inside that same transaction, and proves
+// the whole transaction rolls back together: no orphan claim survives to
+// block a later, correct create from using the same slug.
+//
+// This needs a dalgo2memory database built with WithOptimisticConcurrency
+// rather than sneatcoretesting.NewMemoryDB(): the plain in-memory transaction
+// mode every other test in this file uses applies each write to the store as
+// it happens, with no buffering, so a later failure in the SAME transaction
+// does not undo an earlier write — there is nothing to undo, it is already
+// live. Only the buffered, commit-on-success mode added in dal-go/dalgo
+// v0.65.0 actually defers every write until the callback returns nil, which
+// is what a real transactional backend (e.g. Firestore) does and what this
+// test needs to observe. Bumping backend/go.mod's dal-go/dalgo requirement
+// from v0.64.6 to v0.65.0 alongside the sneat-go-core bump was specifically
+// to gain this option for this test — see this task's final report.
+func TestCreateBookingType_SlugClaimRollsBackWithTheBookingTypeOnTxFailure(t *testing.T) {
+	now := time.Now()
+	var seq atomic.Int64
+	db := dalgo2memory.NewDB(dalgo2memory.WithOptimisticConcurrency(), dalgo2memory.WithNoReadsAfterWritesInTransaction())
+	f := NewFacade(db, Options{
+		Now:   func() time.Time { return now },
+		NewID: func() string { return fmt.Sprintf("id-%d", seq.Add(1)) },
+	})
+	// f's ID generator hands out "id-1" on its very first call, which is the
+	// call CreateBookingType is about to make below. Planting a booking type
+	// at that ID directly (bypassing CreateBookingType, so no slug is
+	// claimed for it) makes CreateBookingType's own tx.Insert of the type
+	// record collide, once slugs.Claim has already succeeded for "table-4".
+	if err := db.RunReadwriteTransaction(context.Background(), func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		entry := dal4bookius.NewBookingTypeEntry("id-1")
+		entry.Data.SpaceID = "space-1"
+		entry.Data.Title = "Pre-existing"
+		entry.Data.Slug = "pre-existing"
+		entry.Data.DurationMinutes = 30
+		entry.Data.TargetKind = "table"
+		entry.Data.ConfirmationMode = models4bookius.BookingConfirmationAutomatic
+		entry.Data.Capacity = 1
+		return tx.Insert(ctx, entry.Record)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := f.CreateBookingType(context.Background(), bookingTypeRequest("table-4"))
+	if err == nil {
+		t.Fatal("expected the booking type ID collision to fail CreateBookingType")
+	}
+	if errors.Is(err, ErrBookingTypeSlugTaken) {
+		t.Fatalf("expected a plain insert failure, not ErrBookingTypeSlugTaken: %v", err)
+	}
+
+	// If the claim from the failed attempt had survived the rollback, this
+	// retry (which consumes a fresh, non-colliding ID) would be refused as
+	// taken. It must succeed instead, proving the earlier claim was rolled
+	// back along with the booking type insert that failed beside it.
+	if _, err := f.CreateBookingType(context.Background(), bookingTypeRequest("table-4")); err != nil {
+		t.Fatalf("expected the slug to still be free after the rollback, got %v", err)
 	}
 }
 
