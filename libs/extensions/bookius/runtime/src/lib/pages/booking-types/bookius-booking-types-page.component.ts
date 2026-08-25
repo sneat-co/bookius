@@ -14,7 +14,7 @@ import {
   IonMenuButton,
   IonTitle,
   IonToolbar,
-} from '@ionic/angular/standalone';
+} from '@ionic/angular';
 import { BookiusBookingTypeBrief } from '@sneat/extension-bookius-contract';
 
 const starterBookingTypes: readonly BookiusBookingTypeBrief[] = [

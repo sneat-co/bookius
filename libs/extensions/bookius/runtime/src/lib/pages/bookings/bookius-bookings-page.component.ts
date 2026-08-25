@@ -14,7 +14,7 @@ import {
   IonMenuButton,
   IonTitle,
   IonToolbar,
-} from '@ionic/angular/standalone';
+} from '@ionic/angular';
 import { BookiusBookingState } from '@sneat/extension-bookius-contract';
 
 interface BookingRow {
