@@ -3,7 +3,7 @@ package models4bookius
 import (
 	"time"
 
-	bookiusdto "github.com/sneat-co/ext-bookius/backend/dto4bookius"
+	bookiusdto "github.com/sneat-co/sneat-ext-contracts/bookius/dto4bookius"
 )
 
 // CompetitionEntryTargetDbo is Bookius' sole durable capacity counter. The

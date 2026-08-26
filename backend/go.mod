@@ -7,7 +7,7 @@ toolchain go1.27.0
 require (
 	github.com/dal-go/dalgo v0.65.0
 	github.com/dal-go/record v0.1.2
-	github.com/sneat-co/ext-bookius/backend v0.1.0
+	github.com/sneat-co/sneat-ext-contracts/bookius v0.4.1
 	github.com/sneat-co/sneat-go-core v0.65.0
 	github.com/strongo/logus v0.4.1
 	github.com/strongo/random v0.0.1
