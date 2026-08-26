@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
@@ -151,21 +150,19 @@ func TestCreateBookingType_ClaimsSlugInSharedSlugsPackage(t *testing.T) {
 // the whole transaction rolls back together: no orphan claim survives to
 // block a later, correct create from using the same slug.
 //
-// This needs a dalgo2memory database built with WithOptimisticConcurrency
-// rather than sneatcoretesting.NewMemoryDB(): the plain in-memory transaction
-// mode every other test in this file uses applies each write to the store as
-// it happens, with no buffering, so a later failure in the SAME transaction
-// does not undo an earlier write — there is nothing to undo, it is already
-// live. Only the buffered, commit-on-success mode added in dal-go/dalgo
-// v0.65.0 actually defers every write until the callback returns nil, which
-// is what a real transactional backend (e.g. Firestore) does and what this
-// test needs to observe. Bumping backend/go.mod's dal-go/dalgo requirement
-// from v0.64.6 to v0.65.0 alongside the sneat-go-core bump was specifically
-// to gain this option for this test — see this task's final report.
+// This test needs the buffered, commit-on-success transaction mode: every
+// write inside a read-write transaction is deferred until the callback
+// returns nil, which is what a real transactional backend (e.g. Firestore)
+// does and what this test needs to observe, so that a later failure in the
+// SAME transaction undoes an earlier write. sneat-go-core v0.66.6 made
+// sneatcoretesting.NewMemoryDB() emulate exactly that (dalgo2memory's
+// Firestore profile) by default, so this no longer needs a bespoke
+// dalgo2memory construction — it uses the same helper as every other test in
+// this file.
 func TestCreateBookingType_SlugClaimRollsBackWithTheBookingTypeOnTxFailure(t *testing.T) {
 	now := time.Now()
 	var seq atomic.Int64
-	db := dalgo2memory.NewDB(dalgo2memory.WithOptimisticConcurrency(), dalgo2memory.WithNoReadsAfterWritesInTransaction())
+	db := sneatcoretesting.NewMemoryDB()
 	f := NewFacade(db, Options{
 		Now:   func() time.Time { return now },
 		NewID: func() string { return fmt.Sprintf("id-%d", seq.Add(1)) },
