@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/sneat-co/bookius/backend/vendorpay"
-	botcontract "github.com/sneat-co/ext-bookius/backend/botapp"
+	botcontract "github.com/sneat-co/sneat-ext-contracts/bookius/botapp"
 )
 
 // VendorPaymentService adapts Bookius's provider-neutral payment port to the

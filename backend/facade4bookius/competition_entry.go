@@ -13,7 +13,7 @@ import (
 	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
-	bookiusdto "github.com/sneat-co/ext-bookius/backend/dto4bookius"
+	bookiusdto "github.com/sneat-co/sneat-ext-contracts/bookius/dto4bookius"
 )
 
 var (

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sneat-co/bookius/backend/dal4bookius"
-	bookiusdto "github.com/sneat-co/ext-bookius/backend/dto4bookius"
+	bookiusdto "github.com/sneat-co/sneat-ext-contracts/bookius/dto4bookius"
 	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 

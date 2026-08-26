@@ -18,7 +18,7 @@ import (
 	"github.com/sneat-co/bookius/backend/const4bookius"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
-	bookiuscontract "github.com/sneat-co/ext-bookius/backend/facade4bookius"
+	bookiuscontract "github.com/sneat-co/sneat-ext-contracts/bookius/facade4bookius"
 	"github.com/strongo/random"
 	"github.com/strongo/validation"
 )

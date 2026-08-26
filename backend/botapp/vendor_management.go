@@ -6,7 +6,7 @@ import (
 	"context"
 
 	"github.com/sneat-co/bookius/backend/facade4bookius"
-	botcontract "github.com/sneat-co/ext-bookius/backend/botapp"
+	botcontract "github.com/sneat-co/sneat-ext-contracts/bookius/botapp"
 )
 
 // FacadeVendorManagementService adapts the Bookius facade to the neutral bot
