@@ -10,7 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dal-go/dalgo/adapters/dalgo2memory"
+	"github.com/dal-go/dalgo/dal"
+	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
+	"github.com/sneat-co/bookius/backend/models4bookius"
 	bookiusdto "github.com/sneat-co/sneat-ext-contracts/bookius/dto4bookius"
 	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
@@ -116,9 +120,83 @@ func TestCompetitionEntry_FreeConfirmationFailureIsDurableAndRetryable(t *testin
 }
 
 func newCompetitionEntryTestFacade(now *time.Time, admission CompetitionEntryAdmission, payments *competitionEntryTestPayments, sink *competitionEntryTestSink) *Facade {
+	return newCompetitionEntryTestFacadeWithDB(sneatcoretesting.NewMemoryDB(), now, admission, payments, sink)
+}
+
+func newCompetitionEntryTestFacadeWithDB(db dal.DB, now *time.Time, admission CompetitionEntryAdmission, payments *competitionEntryTestPayments, sink *competitionEntryTestSink) *Facade {
 	var seq atomic.Int64
 	validation := bookiusdto.CompetitionEntryCancellationValidation{Authorized: true, RefundAuthorized: true, CurrentTournamentVersion: 9, AuthorityEvidence: "competios-validation", ValidatedAt: *now}
-	return NewFacade(sneatcoretesting.NewMemoryDB(), Options{Now: func() time.Time { return *now }, NewID: func() string { return fmt.Sprintf("reservation-%d", seq.Add(1)) }, CompetitionEntry: CompetitionEntryOptions{AdmissionResolver: competitionEntryTestResolver{admission}, CancellationValidator: competitionEntryTestCancellationValidator{validation}, Payments: payments, ConfirmationSink: sink}})
+	return NewFacade(db, Options{Now: func() time.Time { return *now }, NewID: func() string { return fmt.Sprintf("reservation-%d", seq.Add(1)) }, CompetitionEntry: CompetitionEntryOptions{AdmissionResolver: competitionEntryTestResolver{admission}, CancellationValidator: competitionEntryTestCancellationValidator{validation}, Payments: payments, ConfirmationSink: sink}})
+}
+
+// competitionEntryRetryFractureDB decorates a dal.DB so that, once armed, a
+// single Get on a chosen key -- made from inside a RunReadwriteTransaction
+// callback -- performs an external, non-transactional commit on that SAME
+// key before returning control to the still-open attempt. Firestore's write
+// buffer (and dalgo2memory's FirestoreProfile) is transaction-local, but the
+// key's commit VERSION is global, so that external write invalidates the
+// in-flight attempt's snapshot: at commit time dalgo2memory detects the
+// mismatch, aborts, and retries the whole callback from scratch -- exactly
+// once, deterministically, with no goroutine or timing race. This is the
+// technique proven in sneat-co/debtus PR #97 (there, an injectable business
+// dependency supplied the mid-transaction hook; competition_entry.go has no
+// such seam, so the hook is placed on Get itself here) and pinned upstream
+// by dal-go/dalgo's own TestOptimisticConcurrencyRetry_ConflictThenSucceeds.
+//
+// It is inert until armed, so setup transactions that happen to read the
+// same key are unaffected; call arm() once, immediately before the call
+// under test.
+type competitionEntryRetryFractureDB struct {
+	dal.DB
+	armed    bool
+	fired    bool
+	calls    int
+	key      *record.Key
+	fracture func() error
+}
+
+func (f *competitionEntryRetryFractureDB) arm(key *record.Key, fracture func() error) {
+	f.key, f.fracture, f.armed = key, fracture, true
+}
+
+func (f *competitionEntryRetryFractureDB) RunReadwriteTransaction(ctx context.Context, worker dal.RWTxWorker, options ...dal.TransactionOption) error {
+	return f.DB.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		return worker(ctx, &competitionEntryRetryFractureTx{ReadwriteTransaction: tx, db: f})
+	}, options...)
+}
+
+type competitionEntryRetryFractureTx struct {
+	dal.ReadwriteTransaction
+	db *competitionEntryRetryFractureDB
+}
+
+func (t *competitionEntryRetryFractureTx) Get(ctx context.Context, rec record.Record) error {
+	if err := t.ReadwriteTransaction.Get(ctx, rec); err != nil {
+		return err
+	}
+	if t.db.armed && !t.db.fired && rec.Key().Equal(t.db.key) {
+		t.db.fired = true
+		t.db.calls++
+		return t.db.fracture()
+	}
+	return nil
+}
+
+// competitionEntrySeed inserts records via a plain read-write transaction --
+// dal.DB exposes writes only through a transaction, never as a top-level
+// Insert/Set method.
+func competitionEntrySeed(t *testing.T, db dal.DB, records ...record.Record) {
+	t.Helper()
+	if err := db.RunReadwriteTransaction(context.Background(), func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		for _, rec := range records {
+			if err := tx.Insert(ctx, rec); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed records: %v", err)
+	}
 }
 
 func competitionEntryRequest(entry string) bookiusdto.CompetitionEntryReservationRequest {
@@ -391,5 +469,219 @@ func TestCompetitionEntry_ExpiryNeverTransitionsConfirmed(t *testing.T) {
 	}
 	if entry.Data.Reservation.State != bookiusdto.ReservationConfirmed {
 		t.Fatalf("state = %s", entry.Data.Reservation.State)
+	}
+}
+
+// TestCompetitionEntry_SettlementRetryDoesNotLeakStaleRefundIntoConfirmedBranch
+// is the regression test for the retry-latch fix in
+// RecordCompetitionEntrySettlement: refundRef is declared outside the
+// RunReadwriteTransaction callback, assigned only on the refund-pending
+// branch, and read after the transaction returns to decide whether to call
+// the real-money refund port.
+//
+// This test forces a single-threaded, deterministic retry that crosses
+// branches: the first (soon-to-be-aborted) attempt reads the reservation as
+// a stale, already-expired Checkout -- so it takes the refund-pending
+// branch and sets refundRef -- then an external commit (fired from inside
+// this attempt's own Get, before it has a chance to commit) extends the
+// SAME reservation's expiry into the future. That invalidates the first
+// attempt's snapshot: it aborts, and the retried second attempt reads the
+// now-current, still-valid Checkout and takes the confirmed/paid success
+// branch instead, which never touches refundRef. Without a per-attempt
+// reset, the committed (second) attempt's success is followed by a
+// completely spurious refund driven by the first, rolled-back attempt's
+// stale decision -- real money leaving for a booking that just confirmed
+// successfully.
+func TestCompetitionEntry_SettlementRetryDoesNotLeakStaleRefundIntoConfirmedBranch(t *testing.T) {
+	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	fixture := &competitionEntryRetryFractureDB{DB: db}
+	payments, sink := new(competitionEntryTestPayments), new(competitionEntryTestSink)
+	f := newCompetitionEntryTestFacadeWithDB(fixture, &now, competitionEntryAdmission(2500, false), payments, sink)
+
+	r, err := f.ReserveCompetitionEntry(context.Background(), competitionEntryRequest("entry-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, err := f.BeginCompetitionEntryCheckout(context.Background(), r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Capture the checkout-open reservation now, before arming the fixture,
+	// so the external fracture commit below can replay a full, valid record
+	// with only ExpiresAt extended -- not a partial blind overwrite.
+	winning := dal4bookius.NewCompetitionEntryReservationEntry(string(r.ID))
+	if err = db.Get(context.Background(), winning.Record); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance past the hold's expiry: the settlement webhook's first attempt
+	// now sees a stale, expired Checkout reservation, forcing it into the
+	// refund-pending branch.
+	now = now.Add(16 * time.Minute)
+	extendedExpiry := now.Add(15 * time.Minute)
+	winning.Data.Reservation.ExpiresAt = &extendedExpiry
+
+	fixture.arm(winning.Key, func() error {
+		return db.RunReadwriteTransaction(context.Background(), func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			return tx.Set(ctx, winning.Record)
+		})
+	})
+
+	note := bookiusdto.SettlementNotification{SettlementID: "paid-1", SettlementReference: string(checkout.CheckoutID), RefundReference: "refund-must-not-be-issued", ReservationID: r.ID, Status: bookiusdto.SettlementPaid, AmountMinor: 2500, Currency: "EUR", OccurredAt: now}
+	result, err := f.RecordCompetitionEntrySettlement(context.Background(), note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixture.calls != 1 {
+		t.Fatalf("fracture Get calls = %d, want exactly 1 (the aborted first attempt's read only)", fixture.calls)
+	}
+	if result.State != bookiusdto.ReservationConfirmed || result.PaymentState != bookiusdto.CompetitionEntryPaymentPaid {
+		t.Fatalf("result = %#v, want the retried attempt's Confirmed/Paid outcome", result)
+	}
+	if len(payments.refunded) != 0 {
+		t.Fatalf("refunded = %v, want no refund: the committed (retried) attempt confirmed payment -- "+
+			"a stale refundRef from the aborted first attempt must not leak into it", payments.refunded)
+	}
+}
+
+// TestCompetitionEntry_ExpireRetryDoesNotLeakStaleRefundIntoIdempotentReplay
+// is the mirrored regression test for closeCompetitionEntry, which shares
+// RecordCompetitionEntrySettlement's exact shape: refundRef is declared
+// outside the transaction callback, set only when the closing entry's
+// PaymentState is Paid, and read after the transaction returns.
+//
+// The first attempt observes an (artificially seeded) Held-but-already-Paid
+// reservation, so it takes the refund branch and sets refundRef, then
+// aborts because an external commit -- fired from this attempt's own Get --
+// marks the SAME expire command as already applied (as a genuinely
+// concurrent process would leave behind). The retried second attempt then
+// takes the idempotent CommandIDs-already-seen branch, which never touches
+// refundRef and never decides a refund. Without a per-attempt reset, the
+// committed (second) attempt's idempotent no-op is followed by a spurious
+// refund driven by the first, rolled-back attempt's stale decision.
+func TestCompetitionEntry_ExpireRetryDoesNotLeakStaleRefundIntoIdempotentReplay(t *testing.T) {
+	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	fixture := &competitionEntryRetryFractureDB{DB: db}
+	payments, sink := new(competitionEntryTestPayments), new(competitionEntryTestSink)
+	f := newCompetitionEntryTestFacadeWithDB(fixture, &now, competitionEntryAdmission(2500, false), payments, sink)
+
+	const reservationID = "reservation-1"
+	targetKey := competitionEntryTargetKey(competitionEntryRequest("entry-1").Target)
+	target := dal4bookius.NewCompetitionEntryTargetEntry(targetKey)
+	target.Data.Capacity = 1
+	target.Data.ActiveReservation = map[string]string{"entry-1": reservationID}
+	target.Data.OccupiedReservation = map[string]string{"entry-1": reservationID}
+	target.Data.HeldReservation = map[string]string{"entry-1": reservationID}
+	competitionEntrySeed(t, db, target.Record)
+
+	pastExpiry := now.Add(-time.Minute)
+	entry := dal4bookius.NewCompetitionEntryReservationEntry(reservationID)
+	entry.Data.Reservation = bookiusdto.CompetitionEntryReservation{ID: bookiusdto.CompetitionEntryReservationID(reservationID), RequestID: "request-entry-1", Target: competitionEntryRequest("entry-1").Target, ParticipantReference: "participant", EntryReference: "entry-1", BookingRevision: 3, State: bookiusdto.ReservationHeld, AmountMinor: 2500, Currency: "EUR", PaymentState: bookiusdto.CompetitionEntryPaymentPaid, ExpiresAt: &pastExpiry}
+	entry.Data.PayerReference, entry.Data.TargetID = "payer", targetKey
+	entry.Data.RefundReference = "refund-must-not-be-issued"
+	entry.Data.SettlementReceipts = map[string]models4bookius.CompetitionEntrySettlementReceiptDbo{}
+	entry.Data.SettlementIDs = map[string]bool{}
+	entry.Data.CommandIDs = map[string]bool{}
+	entry.Data.CreatedAt, entry.Data.UpdatedAt = now, now
+	competitionEntrySeed(t, db, entry.Record)
+
+	// The state a genuinely concurrent process that already applied this
+	// exact expire command would leave behind: CommandIDs already marks
+	// "expire-1" as seen, so a retried attempt reading this must take the
+	// idempotent no-op branch.
+	alreadyApplied := dal4bookius.NewCompetitionEntryReservationEntry(reservationID)
+	*alreadyApplied.Data = *entry.Data
+	alreadyApplied.Data.CommandIDs = map[string]bool{"expire-1": true}
+	alreadyApplied.Data.Reservation.State = bookiusdto.ReservationExpired
+	alreadyApplied.Data.Reservation.BookingRevision++
+
+	fixture.arm(entry.Key, func() error {
+		return db.RunReadwriteTransaction(context.Background(), func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			return tx.Set(ctx, alreadyApplied.Record)
+		})
+	})
+
+	result, err := f.ExpireCompetitionEntryReservation(context.Background(), bookiusdto.ExpireCompetitionEntryReservationRequest{CommandID: "expire-1", ReservationID: bookiusdto.CompetitionEntryReservationID(reservationID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixture.calls != 1 {
+		t.Fatalf("fracture Get calls = %d, want exactly 1 (the aborted first attempt's read only)", fixture.calls)
+	}
+	if result.State != bookiusdto.ReservationExpired {
+		t.Fatalf("result = %#v, want the retried attempt's idempotent-replay outcome", result)
+	}
+	if len(payments.refunded) != 0 {
+		t.Fatalf("refunded = %v, want no refund: the committed (retried) attempt was a no-op replay -- "+
+			"a stale refundRef from the aborted first attempt must not leak into it", payments.refunded)
+	}
+}
+
+// TestCompetitionEntry_CancelRetryDoesNotLeakStaleRefundIntoIdempotentReplay
+// is the second mirrored regression test, for cancelCompetitionEntry's
+// needsRefund latch: declared outside the transaction callback, set true
+// only when the cancelling entry's PaymentState is Paid and the validation
+// authorises a refund, and read after the transaction returns.
+//
+// The shape is identical to the closeCompetitionEntry case above: the first
+// attempt sets needsRefund and aborts against an external commit that marks
+// the same cancel command as already applied; the retried attempt takes the
+// idempotent no-op branch, which never touches needsRefund.
+func TestCompetitionEntry_CancelRetryDoesNotLeakStaleRefundIntoIdempotentReplay(t *testing.T) {
+	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	fixture := &competitionEntryRetryFractureDB{DB: db}
+	payments, sink := new(competitionEntryTestPayments), new(competitionEntryTestSink)
+	f := newCompetitionEntryTestFacadeWithDB(fixture, &now, competitionEntryAdmission(2500, false), payments, sink)
+	f.competitionEntry.CancellationValidator = competitionEntryTestCancellationValidator{bookiusdto.CompetitionEntryCancellationValidation{Authorized: true, RefundAuthorized: true, CurrentTournamentVersion: 9, AuthoriserReference: "organiser", AuthorityEvidence: "current-lock", ValidatedAt: now}}
+
+	const reservationID = "reservation-1"
+	targetKey := competitionEntryTargetKey(competitionEntryRequest("entry-1").Target)
+	target := dal4bookius.NewCompetitionEntryTargetEntry(targetKey)
+	target.Data.Capacity = 1
+	target.Data.ActiveReservation = map[string]string{"entry-1": reservationID}
+	target.Data.OccupiedReservation = map[string]string{"entry-1": reservationID}
+	target.Data.HeldReservation = map[string]string{"entry-1": reservationID}
+	competitionEntrySeed(t, db, target.Record)
+
+	entry := dal4bookius.NewCompetitionEntryReservationEntry(reservationID)
+	entry.Data.Reservation = bookiusdto.CompetitionEntryReservation{ID: bookiusdto.CompetitionEntryReservationID(reservationID), RequestID: "request-entry-1", Target: competitionEntryRequest("entry-1").Target, ParticipantReference: "participant", EntryReference: "entry-1", BookingRevision: 3, State: bookiusdto.ReservationConfirmed, AmountMinor: 2500, Currency: "EUR", PaymentState: bookiusdto.CompetitionEntryPaymentPaid}
+	entry.Data.PayerReference, entry.Data.TargetID = "payer", targetKey
+	entry.Data.RefundReference = "refund-must-not-be-issued"
+	entry.Data.SettlementReceipts = map[string]models4bookius.CompetitionEntrySettlementReceiptDbo{}
+	entry.Data.SettlementIDs = map[string]bool{}
+	entry.Data.CommandIDs = map[string]bool{}
+	entry.Data.CreatedAt, entry.Data.UpdatedAt = now, now
+	competitionEntrySeed(t, db, entry.Record)
+
+	alreadyApplied := dal4bookius.NewCompetitionEntryReservationEntry(reservationID)
+	*alreadyApplied.Data = *entry.Data
+	alreadyApplied.Data.CommandIDs = map[string]bool{"cancel-1": true}
+	alreadyApplied.Data.Reservation.State = bookiusdto.ReservationCancelled
+	alreadyApplied.Data.Reservation.BookingRevision++
+
+	fixture.arm(entry.Key, func() error {
+		return db.RunReadwriteTransaction(context.Background(), func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			return tx.Set(ctx, alreadyApplied.Record)
+		})
+	})
+
+	command := bookiusdto.CancelCompetitionEntryReservationRequest{CommandID: "cancel-1", ReservationID: bookiusdto.CompetitionEntryReservationID(reservationID), Origin: bookiusdto.CompetitionEntryCancellationOrganiser, ActorReference: "organiser", AuthorityEvidence: "session", Reason: "event cancelled"}
+	result, err := f.CancelCompetitionEntryReservation(context.Background(), command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixture.calls != 1 {
+		t.Fatalf("fracture Get calls = %d, want exactly 1 (the aborted first attempt's read only)", fixture.calls)
+	}
+	if result.State != bookiusdto.ReservationCancelled {
+		t.Fatalf("result = %#v, want the retried attempt's idempotent-replay outcome", result)
+	}
+	if len(payments.refunded) != 0 {
+		t.Fatalf("refunded = %v, want no refund: the committed (retried) attempt was a no-op replay -- "+
+			"a stale needsRefund from the aborted first attempt must not leak into it", payments.refunded)
 	}
 }

@@ -319,6 +319,7 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 	var refundRef string
 	fingerprint := competitionEntrySettlementFingerprint(note)
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		refundRef = ""
 		entry, err := f.getCompetitionEntryTx(ctx, tx, note.ReservationID)
 		if err != nil {
 			return err
@@ -470,6 +471,7 @@ func (f *Facade) cancelCompetitionEntry(ctx context.Context, req bookiusdto.Canc
 	var result bookiusdto.CompetitionEntryReservation
 	needsRefund := false
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		needsRefund = false
 		entry, err := f.getCompetitionEntryTx(ctx, tx, req.ReservationID)
 		if err != nil {
 			return err
@@ -519,6 +521,7 @@ func (f *Facade) closeCompetitionEntry(ctx context.Context, commandID string, id
 	var result bookiusdto.CompetitionEntryReservation
 	var refundRef string
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		refundRef = ""
 		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
 		if err != nil {
 			return err
