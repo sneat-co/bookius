@@ -8,6 +8,10 @@ export default [
   {
     files: ['**/*.ts'],
     rules: {
+      'no-restricted-imports': [
+        'error',
+        { paths: [{ name: '@ionic/angular', message: 'Use focused Ionic entry points such as @ionic/angular/standalone or @ionic/angular/provide.' }] },
+      ],
       '@angular-eslint/directive-selector': [
         'error',
         {
