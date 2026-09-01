@@ -128,7 +128,14 @@ type BookingDbo struct {
 	// UserID is the signed-in Sneat user responsible for the booking, when
 	// there is one. Optional: Bookius' original case is an anonymous visitor
 	// booking a slot on a public page, and that must keep working.
-	UserID       string    `json:"userID,omitempty" firestore:"userID,omitempty"`
+	UserID string `json:"userID,omitempty" firestore:"userID,omitempty"`
+	// PartySize is how many people the booking is for. Optional: 0 means
+	// unspecified, which is the right answer for the bookings Bookius started
+	// with (one visitor booking one consultation slot). A venue booking a table
+	// needs it — a table hold without a party size tells the venue how long the
+	// table is gone for but not whether the guests fit around it — so it is
+	// carried on the booking itself rather than buried in the free-text Message.
+	PartySize    int       `json:"partySize,omitempty" firestore:"partySize,omitempty"`
 	VisitorName  string    `json:"visitorName" firestore:"visitorName"`
 	VisitorEmail string    `json:"visitorEmail" firestore:"visitorEmail"`
 	VisitorPhone string    `json:"visitorPhone,omitempty" firestore:"visitorPhone,omitempty"`

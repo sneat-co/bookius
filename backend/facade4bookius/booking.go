@@ -182,7 +182,10 @@ type CreateBookingRequest struct {
 	RequestedSlot models4bookius.BookingSlot
 	// UserID is the signed-in Sneat user making the booking, when there is
 	// one. Optional — anonymous visitor bookings remain valid.
-	UserID       string
+	UserID string
+	// PartySize is how many people the booking is for. Optional — 0 means
+	// unspecified — and must not be negative.
+	PartySize    int
 	VisitorName  string
 	VisitorEmail string
 	VisitorPhone string
@@ -211,6 +214,9 @@ func (r CreateBookingRequest) validate() error {
 	}
 	if r.VisitorEmail != "" && !strings.Contains(r.VisitorEmail, "@") {
 		return validation.NewErrBadRequestFieldValue("visitorEmail", "must be a valid email address")
+	}
+	if r.PartySize < 0 {
+		return validation.NewErrBadRequestFieldValue("partySize", "must not be negative")
 	}
 	return nil
 }
@@ -277,6 +283,7 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		entry.Data.State = models4bookius.BookingStateConfirmed
 		entry.Data.RequestedSlot = req.RequestedSlot
 		entry.Data.UserID = req.UserID
+		entry.Data.PartySize = req.PartySize
 		entry.Data.VisitorName = req.VisitorName
 		entry.Data.VisitorEmail = req.VisitorEmail
 		entry.Data.VisitorPhone = req.VisitorPhone

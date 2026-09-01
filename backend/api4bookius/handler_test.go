@@ -200,3 +200,75 @@ func TestHandler_GetIsMethodNotAllowed(t *testing.T) {
 		t.Fatalf("expected 405, got %d", rec.Code)
 	}
 }
+
+// TestCreateBooking_PartySizeRoundTripsOverHTTP proves the optional party size
+// survives the wire in both directions: a venue that posts "table for 5" gets
+// 5 back, and a caller that omits the field is unaffected.
+func TestCreateBooking_PartySizeRoundTripsOverHTTP(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{userID: "operator", ok: true})
+	typeRec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		SpaceID:     "space-1",
+		BookingType: bookingTypeBody{Title: "Table for 6", Slug: "table-6", DurationMinutes: 60, TargetKind: "table", Capacity: 2},
+	}, "operator-token")
+	if typeRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", typeRec.Code, typeRec.Body.String())
+	}
+	var bt bookingTypeView
+	if err := json.Unmarshal(typeRec.Body.Bytes(), &bt); err != nil {
+		t.Fatal(err)
+	}
+	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{
+		BookingTypeID: bt.ID,
+		RequestedSlot: slotBody{Start: "2026-09-01T18:00:00Z", End: "2026-09-01T19:00:00Z"},
+		PartySize:     5,
+		VisitorName:   "alice",
+		VisitorEmail:  "alice@example.com",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var view bookingView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.PartySize != 5 {
+		t.Fatalf("bookingView.partySize = %d, want 5", view.PartySize)
+	}
+
+	omitted := post(t, h, BookingsCreatePath, createBookingRequestBody{
+		BookingTypeID: bt.ID,
+		RequestedSlot: slotBody{Start: "2026-09-01T18:00:00Z", End: "2026-09-01T19:00:00Z"},
+		VisitorName:   "bob",
+		VisitorEmail:  "bob@example.com",
+	}, "")
+	if omitted.Code != http.StatusCreated {
+		t.Fatalf("expected a party-size-less booking to still succeed, got %d: %s", omitted.Code, omitted.Body.String())
+	}
+	if bytes.Contains(omitted.Body.Bytes(), []byte("partySize")) {
+		t.Fatalf("expected an unspecified party size to be omitted from the response, got %s", omitted.Body.String())
+	}
+}
+
+// TestCreateBooking_NegativePartySizeIs400 maps the facade's validation refusal
+// onto the HTTP contract.
+func TestCreateBooking_NegativePartySizeIs400(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{userID: "operator", ok: true})
+	typeRec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		SpaceID:     "space-1",
+		BookingType: bookingTypeBody{Title: "Table for 6", Slug: "table-6b", DurationMinutes: 60, TargetKind: "table", Capacity: 1},
+	}, "operator-token")
+	var bt bookingTypeView
+	if err := json.Unmarshal(typeRec.Body.Bytes(), &bt); err != nil {
+		t.Fatal(err)
+	}
+	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{
+		BookingTypeID: bt.ID,
+		RequestedSlot: slotBody{Start: "2026-09-01T18:00:00Z", End: "2026-09-01T19:00:00Z"},
+		PartySize:     -2,
+		VisitorName:   "alice",
+		VisitorEmail:  "alice@example.com",
+	}, "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for a negative party size, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
