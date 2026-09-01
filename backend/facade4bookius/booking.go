@@ -6,10 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
+	"github.com/sneat-co/bookius/backend/const4bookius"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	"github.com/sneat-co/sneat-go-core/slugs"
@@ -176,11 +180,14 @@ type CreateBookingRequest struct {
 	BookingTypeID string
 	BookingPageID string
 	RequestedSlot models4bookius.BookingSlot
-	VisitorName   string
-	VisitorEmail  string
-	VisitorPhone  string
-	Subject       string
-	Message       string
+	// UserID is the signed-in Sneat user making the booking, when there is
+	// one. Optional — anonymous visitor bookings remain valid.
+	UserID       string
+	VisitorName  string
+	VisitorEmail string
+	VisitorPhone string
+	Subject      string
+	Message      string
 }
 
 func (r CreateBookingRequest) validate() error {
@@ -260,6 +267,7 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		entry.Data.BookingPageID = req.BookingPageID
 		entry.Data.State = models4bookius.BookingStateConfirmed
 		entry.Data.RequestedSlot = req.RequestedSlot
+		entry.Data.UserID = req.UserID
 		entry.Data.VisitorName = req.VisitorName
 		entry.Data.VisitorEmail = req.VisitorEmail
 		entry.Data.VisitorPhone = req.VisitorPhone
@@ -306,3 +314,133 @@ func bookingSlotTargetKey(bookingTypeID string, slot models4bookius.BookingSlot)
 }
 
 const timeKeyLayout = "2006-01-02T15:04:05.000000000Z"
+
+// CancelBooking cancels a booking and hands its slot back to the capacity
+// authority in the same transaction.
+//
+// Releasing capacity is the point: a cancellation that only flipped State
+// would keep the slot occupied forever, and the venue would silently lose
+// inventory until someone was turned away from a visibly empty table.
+//
+// Idempotent. Cancelling an already-cancelled booking is a no-op — it must not
+// release the slot a second time, because by then another booking may
+// legitimately hold it and a blind release would evict them.
+func (f *Facade) CancelBooking(ctx context.Context, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return validation.NewErrRequestIsMissingRequiredField("id")
+	}
+	now := f.now()
+	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		// Firestore requires every read in a transaction to precede every
+		// write, so both records are loaded before anything is written.
+		entry := dal4bookius.NewBookingEntry(id)
+		if err := tx.Get(ctx, entry.Record); err != nil {
+			if record.IsNotFound(err) {
+				return ErrBookingNotFound
+			}
+			return fmt.Errorf("get booking: %w", err)
+		}
+		if entry.Data.State == models4bookius.BookingStateCancelled {
+			return nil
+		}
+
+		targetKey := bookingSlotTargetKey(entry.Data.BookingTypeID, entry.Data.RequestedSlot)
+		target := dal4bookius.NewBookingSlotTargetEntry(targetKey)
+		releaseSlot := true
+		if err := tx.Get(ctx, target.Record); err != nil {
+			if !record.IsNotFound(err) {
+				return fmt.Errorf("get booking slot target: %w", err)
+			}
+			// No target means no capacity is held; still cancel the booking.
+			releaseSlot = false
+		}
+		if releaseSlot {
+			if _, held := target.Data.OccupiedBookings[id]; !held {
+				releaseSlot = false
+			}
+		}
+
+		entry.Data.State = models4bookius.BookingStateCancelled
+		entry.Data.UpdatedAt = now
+		if err := tx.Set(ctx, entry.Record); err != nil {
+			return fmt.Errorf("update booking: %w", err)
+		}
+		if !releaseSlot {
+			return nil
+		}
+		delete(target.Data.OccupiedBookings, id)
+		if err := tx.Set(ctx, target.Record); err != nil {
+			return fmt.Errorf("release booking slot target: %w", err)
+		}
+		return nil
+	})
+}
+
+// ListBookingsByUser returns the live bookings a signed-in user is responsible
+// for, across booking types, ordered by slot start.
+//
+// Cancelled bookings are excluded: this answers "my reservations", and a
+// cancelled booking is not one. An empty userID matches nothing — it must
+// never collect the anonymous visitor bookings that carry no user at all.
+func (f *Facade) ListBookingsByUser(ctx context.Context, userID string) ([]Booking, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, nil
+	}
+	return f.listBookings(ctx, func(b *models4bookius.BookingDbo) bool {
+		return b.UserID == userID
+	})
+}
+
+// ListBookingsForSlotRange returns the live bookings against one booking type
+// whose slot starts within [from, to), ordered by slot start. This is the
+// availability read: with one booking type per bookable resource, it answers
+// "what is already booked on this table today".
+//
+// Cancelled bookings are excluded because they no longer occupy the resource.
+func (f *Facade) ListBookingsForSlotRange(ctx context.Context, bookingTypeID string, from, to time.Time) ([]Booking, error) {
+	if strings.TrimSpace(bookingTypeID) == "" {
+		return nil, validation.NewErrRequestIsMissingRequiredField("bookingTypeID")
+	}
+	return f.listBookings(ctx, func(b *models4bookius.BookingDbo) bool {
+		if b.BookingTypeID != bookingTypeID {
+			return false
+		}
+		start := b.RequestedSlot.Start
+		return !start.Before(from) && start.Before(to)
+	})
+}
+
+// listBookings reads the bookings collection and returns the live ones matching
+// keep, ordered by slot start.
+//
+// It filters in Go rather than issuing field queries, matching
+// ListEnabledVendorBots: it needs no composite Firestore index deployed ahead
+// of it, which the fleet does not reliably do. That trade is fine at venue
+// scale and should be revisited with a real index if the collection grows.
+func (f *Facade) listBookings(ctx context.Context, keep func(*models4bookius.BookingDbo) bool) ([]Booking, error) {
+	q := dal.From(dal.NewRootCollectionRef(const4bookius.BookingsCollection, "")).
+		NewQuery().
+		SelectIntoRecord(func() record.Record {
+			return record.NewRecordWithData(
+				record.NewIncompleteKey(const4bookius.BookingsCollection, reflect.String, nil),
+				new(models4bookius.BookingDbo),
+			).SetError(nil)
+		})
+	records, err := dal.ExecuteQueryAndReadAllToRecords(ctx, q, f.db)
+	if err != nil {
+		return nil, err
+	}
+	var out []Booking
+	for _, rec := range records {
+		dbo, _ := rec.Data().(*models4bookius.BookingDbo)
+		if dbo == nil || dbo.State == models4bookius.BookingStateCancelled || !keep(dbo) {
+			continue
+		}
+		id, _ := rec.Key().ID.(string)
+		out = append(out, Booking{ID: id, BookingDbo: *dbo})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].RequestedSlot.Start.Before(out[j].RequestedSlot.Start)
+	})
+	return out, nil
+}
