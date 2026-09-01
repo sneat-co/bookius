@@ -308,3 +308,79 @@ func TestCancelBooking_ConfirmedBookingWithNoSlotTargetStillCancels(t *testing.T
 		t.Errorf("state = %q, want cancelled", loaded.State)
 	}
 }
+
+// One scan must answer for a whole set of resources: a venue building a floor
+// view of twelve tables previously paid for twelve full collection scans.
+func TestListBookingsForSlotRangeByTypes(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	mk := func(slug string) BookingType {
+		bt, err := f.CreateBookingType(ctx, bookingTypeRequest(slug))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bt
+	}
+	one, two, three := mk("tbl-1"), mk("tbl-2"), mk("tbl-3")
+	day := time.Date(2026, 9, 8, 0, 0, 0, 0, time.UTC)
+
+	for _, seed := range []struct {
+		bt    BookingType
+		start time.Time
+	}{
+		{one, day.Add(18 * time.Hour)},
+		{two, day.Add(12 * time.Hour)},
+		{three, day.Add(15 * time.Hour)},
+		{one, day.Add(48 * time.Hour)}, // a different day
+	} {
+		if _, err := f.CreateBooking(ctx, windowRequest(seed.bt.ID, "ada", seed.start, time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := f.ListBookingsForSlotRangeByTypes(ctx, []string{one.ID, two.ID}, day, day.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d bookings, want 2 (table three and the next day excluded): %+v", len(got), got)
+	}
+	// Ordered by slot start: table two's noon hold precedes table one's evening.
+	if got[0].BookingTypeID != two.ID || got[1].BookingTypeID != one.ID {
+		t.Errorf("got order %s,%s — want %s,%s (by slot start)",
+			got[0].BookingTypeID, got[1].BookingTypeID, two.ID, one.ID)
+	}
+}
+
+// "No resources" must never silently mean "every resource" — a caller that
+// resolved an empty table set would otherwise render every other venue's holds.
+func TestListBookingsForSlotRangeByTypes_EmptySetMatchesNothing(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	bt, err := f.CreateBookingType(ctx, bookingTypeRequest("tbl-lonely"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "ada", now.Add(time.Hour), time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for name, ids := range map[string][]string{
+		"nil":        nil,
+		"empty":      {},
+		"only blank": {"", "   "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := f.ListBookingsForSlotRangeByTypes(ctx, ids, now, now.Add(48*time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 0 {
+				t.Errorf("got %d bookings, want none", len(got))
+			}
+		})
+	}
+}

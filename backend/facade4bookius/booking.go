@@ -501,6 +501,38 @@ func (f *Facade) ListBookingsForSlotRange(ctx context.Context, bookingTypeID str
 	})
 }
 
+// ListBookingsForSlotRangeByTypes is ListBookingsForSlotRange for a set of
+// booking types at once, ordered by slot start.
+//
+// It exists because the single-type call costs a full collection scan (see
+// listBookings), so a caller asking "what is booked across my twelve tables
+// today" paid for twelve scans of the same collection to build one view. One
+// scan answers all of them. An empty or nil set matches nothing rather than
+// everything — "no resources" must never silently mean "every resource".
+func (f *Facade) ListBookingsForSlotRangeByTypes(
+	ctx context.Context, bookingTypeIDs []string, from, to time.Time,
+) ([]Booking, error) {
+	if len(bookingTypeIDs) == 0 {
+		return nil, nil
+	}
+	wanted := make(map[string]bool, len(bookingTypeIDs))
+	for _, id := range bookingTypeIDs {
+		if strings.TrimSpace(id) != "" {
+			wanted[id] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	return f.listBookings(ctx, func(b *models4bookius.BookingDbo) bool {
+		if !wanted[b.BookingTypeID] {
+			return false
+		}
+		start := b.RequestedSlot.Start
+		return !start.Before(from) && start.Before(to)
+	})
+}
+
 // listBookings reads the bookings collection and returns the live ones matching
 // keep, ordered by slot start.
 //
