@@ -170,11 +170,15 @@ type createBookingRequestBody struct {
 	BookingTypeID string   `json:"bookingTypeID"`
 	BookingPageID string   `json:"bookingPageID,omitempty"`
 	RequestedSlot slotBody `json:"requestedSlot"`
-	VisitorName   string   `json:"visitorName"`
-	VisitorEmail  string   `json:"visitorEmail"`
-	VisitorPhone  string   `json:"visitorPhone,omitempty"`
-	Subject       string   `json:"subject,omitempty"`
-	Message       string   `json:"message,omitempty"`
+	// PartySize is optional and forward-compatible, like Capacity above: the
+	// published contract has no party-size concept yet, but a venue caller that
+	// knows how many people the hold is for may send it today.
+	PartySize    int    `json:"partySize,omitempty"`
+	VisitorName  string `json:"visitorName"`
+	VisitorEmail string `json:"visitorEmail"`
+	VisitorPhone string `json:"visitorPhone,omitempty"`
+	Subject      string `json:"subject,omitempty"`
+	Message      string `json:"message,omitempty"`
 }
 
 type bookingView struct {
@@ -184,6 +188,7 @@ type bookingView struct {
 	BookingPageID string   `json:"bookingPageID,omitempty"`
 	State         string   `json:"state"`
 	RequestedSlot slotBody `json:"requestedSlot"`
+	PartySize     int      `json:"partySize,omitempty"`
 	VisitorName   string   `json:"visitorName,omitempty"`
 	VisitorEmail  string   `json:"visitorEmail,omitempty"`
 	VisitorPhone  string   `json:"visitorPhone,omitempty"`
@@ -220,6 +225,7 @@ func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 		BookingTypeID: body.BookingTypeID,
 		BookingPageID: body.BookingPageID,
 		RequestedSlot: slot,
+		PartySize:     body.PartySize,
 		VisitorName:   body.VisitorName,
 		VisitorEmail:  body.VisitorEmail,
 		VisitorPhone:  body.VisitorPhone,
@@ -238,6 +244,7 @@ func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 			End:      created.RequestedSlot.End.UTC().Format(time.RFC3339),
 			Timezone: created.RequestedSlot.Timezone,
 		},
+		PartySize:   created.PartySize,
 		VisitorName: created.VisitorName, VisitorEmail: created.VisitorEmail, VisitorPhone: created.VisitorPhone,
 		Subject: created.Subject, Message: created.Message,
 		CreatedAt: created.CreatedAt.UTC().Format(time.RFC3339),
