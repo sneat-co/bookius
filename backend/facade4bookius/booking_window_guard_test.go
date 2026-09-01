@@ -1,0 +1,310 @@
+package facade4bookius
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/dal-go/dalgo/dal"
+	"github.com/sneat-co/bookius/backend/dal4bookius"
+	"github.com/sneat-co/bookius/backend/models4bookius"
+)
+
+func windowRequest(bookingTypeID, visitor string, start time.Time, d time.Duration) CreateBookingRequest {
+	return CreateBookingRequest{
+		BookingTypeID: bookingTypeID,
+		RequestedSlot: models4bookius.BookingSlot{Start: start, End: start.Add(d)},
+		VisitorName:   visitor,
+		VisitorEmail:  visitor + "@example.com",
+	}
+}
+
+// A caller that has lost the id it was handed — or crashed between claiming a
+// slug and recording the id — must be able to find the booking type again.
+// Without this the slug is claimed forever and the resource is permanently
+// unprovisionable: CreateBookingType returns ErrBookingTypeSlugTaken and there
+// is no way back to the id that took it.
+func TestResolveBookingTypeIDBySlug_ReturnsTheClaimedID(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	created, err := f.CreateBookingType(ctx, bookingTypeRequest("table-7"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := f.ResolveBookingTypeIDBySlug(ctx, "space-1", "table-7")
+	if err != nil {
+		t.Fatalf("ResolveBookingTypeIDBySlug: %v", err)
+	}
+	if resolved != created.ID {
+		t.Errorf("resolved %q, want %q", resolved, created.ID)
+	}
+}
+
+// Resolution is scoped per space: two venues may both have a "table-1".
+func TestResolveBookingTypeIDBySlug_IsScopedToTheSpace(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	mine, err := f.CreateBookingType(ctx, bookingTypeRequest("table-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := bookingTypeRequest("table-1")
+	other.SpaceID = "space-2"
+	theirs, err := f.CreateBookingType(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mine.ID == theirs.ID {
+		t.Fatal("two spaces produced the same booking type id")
+	}
+
+	got, err := f.ResolveBookingTypeIDBySlug(ctx, "space-2", "table-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != theirs.ID {
+		t.Errorf("resolved %q, want space-2's %q", got, theirs.ID)
+	}
+}
+
+func TestResolveBookingTypeIDBySlug_UnknownSlugIsNotFound(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	if _, err := f.ResolveBookingTypeIDBySlug(context.Background(), "space-1", "never-claimed"); !errors.Is(err, ErrBookingTypeNotFound) {
+		t.Errorf("error = %v, want ErrBookingTypeNotFound", err)
+	}
+}
+
+func TestResolveBookingTypeIDBySlug_RejectsEmptyInput(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+	if _, err := f.ResolveBookingTypeIDBySlug(ctx, "", "table-1"); err == nil {
+		t.Error("accepted an empty spaceID")
+	}
+	if _, err := f.ResolveBookingTypeIDBySlug(ctx, "space-1", ""); err == nil {
+		t.Error("accepted an empty slug")
+	}
+}
+
+// THE bug this guard closes. Capacity is keyed on the EXACT window, so two
+// overlapping-but-different windows hash to two different capacity targets and
+// both succeed — a capacity-1 resource (one table, one room, one chair) is
+// double-booked with no refusal anywhere. EnforceNoOverlap makes "overlaps"
+// and "contends" the same thing.
+func TestCreateBooking_EnforceNoOverlap_RejectsAnOverlappingWindow(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	req := bookingTypeRequest("table-overlap")
+	req.EnforceNoOverlap = true
+	bt, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bt.EnforceNoOverlap {
+		t.Fatal("EnforceNoOverlap did not persist on the booking type")
+	}
+
+	start := now.Add(time.Hour)
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "ada", start, 3*time.Hour)); err != nil {
+		t.Fatalf("first booking: %v", err)
+	}
+
+	overlapping := []struct {
+		name   string
+		offset time.Duration
+		length time.Duration
+	}{
+		{"starts inside", time.Hour, 3 * time.Hour},
+		{"ends inside", -time.Hour, 3 * time.Hour},
+		{"contains", -time.Hour, 5 * time.Hour},
+		{"contained by", time.Hour, time.Hour},
+		{"identical", 0, 3 * time.Hour},
+	}
+	for _, tc := range overlapping {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := f.CreateBooking(ctx, windowRequest(bt.ID, "grace", start.Add(tc.offset), tc.length))
+			if !errors.Is(err, ErrBookingSlotFull) {
+				t.Errorf("error = %v, want ErrBookingSlotFull", err)
+			}
+		})
+	}
+}
+
+// Touching windows do not overlap: a 18:00-21:00 hold must not block 21:00.
+func TestCreateBooking_EnforceNoOverlap_AllowsAdjacentWindows(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	req := bookingTypeRequest("table-adjacent")
+	req.EnforceNoOverlap = true
+	bt, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := now.Add(time.Hour)
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "ada", start, 3*time.Hour)); err != nil {
+		t.Fatalf("first booking: %v", err)
+	}
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "grace", start.Add(3*time.Hour), 3*time.Hour)); err != nil {
+		t.Errorf("an adjacent window must be bookable: %v", err)
+	}
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "hedy", start.Add(-3*time.Hour), 3*time.Hour)); err != nil {
+		t.Errorf("a preceding adjacent window must be bookable: %v", err)
+	}
+}
+
+// A cancelled booking has released the resource, so it must stop blocking.
+func TestCreateBooking_EnforceNoOverlap_IgnoresCancelledBookings(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	req := bookingTypeRequest("table-cancelled")
+	req.EnforceNoOverlap = true
+	bt, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := now.Add(time.Hour)
+	first, err := f.CreateBooking(ctx, windowRequest(bt.ID, "ada", start, 3*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.CancelBooking(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "grace", start.Add(time.Hour), 3*time.Hour)); err != nil {
+		t.Errorf("a cancelled booking still blocked an overlapping window: %v", err)
+	}
+}
+
+// The guard is scoped to one booking type: table 1 being busy says nothing
+// about table 2.
+func TestCreateBooking_EnforceNoOverlap_IsScopedToTheBookingType(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	mk := func(slug string) BookingType {
+		req := bookingTypeRequest(slug)
+		req.EnforceNoOverlap = true
+		bt, err := f.CreateBookingType(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bt
+	}
+	one, two := mk("table-one"), mk("table-two")
+	start := now.Add(time.Hour)
+	if _, err := f.CreateBooking(ctx, windowRequest(one.ID, "ada", start, 3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CreateBooking(ctx, windowRequest(two.ID, "grace", start.Add(time.Hour), 3*time.Hour)); err != nil {
+		t.Errorf("a hold on one booking type blocked another: %v", err)
+	}
+}
+
+// Backward compatibility, stated as a test: a booking type that does not opt in
+// keeps the old exact-window behaviour, overlaps included. Every caller that
+// predates this field — the api4bookius HTTP path among them — is unaffected.
+func TestCreateBooking_OverlapGuardIsOptIn(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	bt, err := f.CreateBookingType(ctx, bookingTypeRequest("table-legacy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bt.EnforceNoOverlap || bt.EnforceSlotDuration {
+		t.Fatal("guards must default to off")
+	}
+	start := now.Add(time.Hour)
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "ada", start, 3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "grace", start.Add(time.Hour), 3*time.Hour)); err != nil {
+		t.Errorf("without opting in, an overlapping window must still be accepted: %v", err)
+	}
+	// The exact-window capacity refusal still stands, opted in or not.
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "hedy", start, 3*time.Hour)); !errors.Is(err, ErrBookingSlotFull) {
+		t.Errorf("exact-window capacity error = %v, want ErrBookingSlotFull", err)
+	}
+}
+
+// DurationMinutes was validated at type creation and then never consulted,
+// so a "60 minute consultation" booking type happily accepted a nine-hour
+// window. Opt-in, so no existing caller changes.
+func TestCreateBooking_EnforceSlotDuration(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	req := bookingTypeRequest("table-duration")
+	req.DurationMinutes = 180
+	req.EnforceSlotDuration = true
+	bt, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bt.EnforceSlotDuration {
+		t.Fatal("EnforceSlotDuration did not persist")
+	}
+
+	start := now.Add(time.Hour)
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "ada", start, 3*time.Hour)); err != nil {
+		t.Fatalf("a window of exactly the declared duration must be accepted: %v", err)
+	}
+	for _, wrong := range []time.Duration{2 * time.Hour, 4 * time.Hour, 181 * time.Minute} {
+		if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "grace", start.Add(24*time.Hour), wrong)); err == nil {
+			t.Errorf("a %v window was accepted against a 180-minute booking type", wrong)
+		}
+	}
+}
+
+// A confirmed booking whose slot target has gone missing is a bug state, not a
+// routine one. Cancellation must still succeed — the caller asked for the
+// booking to be cancelled and it is — but it must not pass silently.
+func TestCancelBooking_ConfirmedBookingWithNoSlotTargetStillCancels(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	bt, err := f.CreateBookingType(ctx, bookingTypeRequest("table-bugstate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	booking, err := f.CreateBooking(ctx, bookingRequest(bt.ID, "ada", now.Add(time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Delete the capacity target behind the booking's back: the state a lost
+	// write or a bad migration would leave.
+	target := dal4bookius.NewBookingSlotTargetEntry(bookingSlotTargetKey(booking.BookingTypeID, booking.RequestedSlot))
+	if err = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		return tx.Delete(ctx, target.Key)
+	}); err != nil {
+		t.Fatalf("deleting the slot target: %v", err)
+	}
+
+	if err = f.CancelBooking(ctx, booking.ID); err != nil {
+		t.Fatalf("CancelBooking: %v", err)
+	}
+	loaded, err := f.GetBooking(ctx, booking.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.State != models4bookius.BookingStateCancelled {
+		t.Errorf("state = %q, want cancelled", loaded.State)
+	}
+}
