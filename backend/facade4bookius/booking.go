@@ -75,6 +75,13 @@ func (r CreateBookingTypeRequest) validate() error {
 	if r.Capacity < 0 {
 		return validation.NewErrBadRequestFieldValue("capacity", "must not be negative")
 	}
+	// Rejected here as well as on the record, so a caller is told before any
+	// transaction is opened. See BookingTypeDbo.Validate for why the pair is
+	// contradictory rather than merely redundant.
+	if r.EnforceNoOverlap && r.Capacity > 1 {
+		return validation.NewErrBadRequestFieldValue("enforceNoOverlap",
+			"cannot be combined with a capacity above 1: the overlap guard already limits the slot to one booking")
+	}
 	return nil
 }
 
@@ -290,6 +297,10 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 	targetKey := bookingSlotTargetKey(req.BookingTypeID, req.RequestedSlot)
 	var result Booking
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		// Reset per attempt: RunReadwriteTransaction may invoke this callback
+		// more than once, and a lock write left over from an aborted attempt
+		// would be applied twice.
+		var locks []lockWrite
 		bookingType := dal4bookius.NewBookingTypeEntry(req.BookingTypeID)
 		if err := tx.Get(ctx, bookingType.Record); err != nil {
 			if record.IsNotFound(err) {
@@ -307,6 +318,20 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 			}
 		}
 		if bookingType.Data.EnforceNoOverlap {
+			// Read the contention document BEFORE the overlap scan, so this
+			// transaction's read set includes it. See takeBookingTypeLock for
+			// why the scan alone cannot protect anything.
+			lock := dal4bookius.NewBookingTypeLockEntry(req.BookingTypeID)
+			newLock := false
+			if err := tx.Get(ctx, lock.Record); err != nil {
+				if !record.IsNotFound(err) {
+					return fmt.Errorf("get booking type lock: %w", err)
+				}
+				newLock = true
+				lock.Data.BookingTypeID = req.BookingTypeID
+			}
+			locks = append(locks, lockWrite{entry: lock, isNew: newLock})
+
 			clash, err := f.overlappingBooking(ctx, tx, req.BookingTypeID, req.RequestedSlot)
 			if err != nil {
 				return err
@@ -362,6 +387,13 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 			}
 		} else if err := tx.Set(ctx, target.Record); err != nil {
 			return fmt.Errorf("update booking slot target: %w", err)
+		}
+		// Bump the contention document LAST, after every other write has been
+		// queued, so an attempt that fails for any other reason never touches
+		// it. The bump is what turns a concurrent overlapping booking into a
+		// commit-time abort.
+		if err := writeBookingTypeLocks(ctx, tx, locks, now); err != nil {
+			return err
 		}
 		result = Booking{ID: id, BookingDbo: *entry.Data}
 		return nil
@@ -544,15 +576,77 @@ func (f *Facade) listBookings(ctx context.Context, keep func(*models4bookius.Boo
 	return listBookingsWith(ctx, f.db, keep)
 }
 
+// lockWrite is a contention document this attempt has read and must bump.
+type lockWrite struct {
+	entry dal4bookius.BookingTypeLockEntry
+	isNew bool
+}
+
+// writeBookingTypeLocks performs the real mutation that makes concurrent
+// overlapping bookings collide.
+//
+// # Why a lock document exists at all
+//
+// The obvious reading of CreateBooking is that the overlap scan runs "inside
+// the transaction" and therefore serializes racing writers. That is NOT true on
+// Firestore, and the code used to claim it. dalgo's Firestore adapter builds
+// its transaction as transaction{db, tx, QueryExecutor: db.QueryExecutor},
+// where db.QueryExecutor closes over the plain *firestore.Client
+// (dalgo2firestore database.go NewDatabase → reader.go newFirestoreReader).
+// No transaction is ever threaded into a query, so ExecuteQuery inside a
+// transaction is an ordinary non-transactional read and contributes NOTHING to
+// the transaction's read set.
+//
+// The consequence is a classic phantom: two callers booking DIFFERENT but
+// overlapping windows on the same booking type write different booking
+// documents and different slot-target documents. They share no written
+// document, so neither aborts, and both commit — exactly the double booking
+// the guard exists to prevent. (Two callers on the IDENTICAL window are safe
+// without this, because they contend on the same BookingSlotTargetDbo.)
+//
+// Reading and then really mutating one document per booking type gives every
+// writer on that booking type something to collide over. The loser's commit is
+// rejected, the SDK re-runs the callback against a fresh snapshot, the overlap
+// scan then sees the winner's committed booking, and the retry refuses with
+// ErrBookingSlotFull.
+//
+// Note this is deliberately NOT an attempt to make the scan transactional. The
+// scan is an unfiltered full-collection read; enrolling it in a transaction
+// would put every booking in the database into one read set and make the whole
+// fleet contend on a single hot path.
+func writeBookingTypeLocks(ctx context.Context, tx dal.ReadwriteTransaction, locks []lockWrite, now time.Time) error {
+	for _, l := range locks {
+		l.entry.Data.Seq++
+		l.entry.Data.UpdatedAt = now
+		if l.isNew {
+			if err := tx.Insert(ctx, l.entry.Record); err != nil {
+				return fmt.Errorf("insert booking type lock: %w", err)
+			}
+			continue
+		}
+		if err := tx.Set(ctx, l.entry.Record); err != nil {
+			return fmt.Errorf("update booking type lock: %w", err)
+		}
+	}
+	return nil
+}
+
 // overlappingBooking reports whether any live booking on this booking type
 // already covers part of the requested window.
 //
-// The read runs inside the caller's transaction, so a second booking racing for
-// the same window serializes against this one rather than slipping past a check
-// that happened before either write. Like every other read in this package it
-// filters in Go rather than by field query, so no composite index has to be
-// deployed ahead of it — the same trade recorded on listBookings, and it is why
-// this guard is opt-in rather than universal.
+// This read does NOT join the transaction's read set on Firestore — see
+// writeBookingTypeLocks for why, and for the contention document that makes the
+// guard safe anyway. It is passed the transaction regardless, so that a backend
+// which does route transactional queries (dalgo2memory does) gets the stronger
+// guarantee for free.
+//
+// COST: like every other read in this package it filters in Go over a full
+// collection scan rather than by field query, so no composite index has to be
+// deployed ahead of it — the trade recorded on listBookings. That is fine at
+// venue scale and gets worse linearly with total bookings across all booking
+// types. FOLLOW-UP: narrow this to a bookingTypeID + slot-range query once the
+// fleet can reliably deploy the composite index it needs; that is a known gap
+// today, which is why it is not done here.
 func (f *Facade) overlappingBooking(
 	ctx context.Context, tx dal.ReadwriteTransaction, bookingTypeID string, slot models4bookius.BookingSlot,
 ) (bool, error) {

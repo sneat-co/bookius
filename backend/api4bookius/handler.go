@@ -35,19 +35,39 @@ type Identity interface {
 	UserID(ctx context.Context, bearerToken string) (string, bool)
 }
 
+// SpaceMembership answers whether a user belongs to a space. Defining what a
+// space is stays with the host — Bookius must not import Spaceus or sneat-go
+// (the dependency-direction check forbids it) — so this is a port the host
+// implements, exactly like Identity.
+type SpaceMembership interface {
+	// IsMember reports whether userID is a member of spaceID. An error means
+	// membership could not be determined, and the caller must refuse rather
+	// than assume either answer.
+	IsMember(ctx context.Context, userID, spaceID string) (bool, error)
+}
+
 // FacadeProvider supplies the request-scoped Bookius application facade.
 type FacadeProvider func(context.Context) (*facade4bookius.Facade, error)
 
 type Handler struct {
-	getFacade FacadeProvider
-	identity  Identity
+	getFacade  FacadeProvider
+	identity   Identity
+	membership SpaceMembership
 }
 
-// NewHandler builds the Bookius booking HTTP handler. identity may be nil,
-// in which case every request is treated as anonymous (bookings_create
-// still works; booking_types_create always 401s).
-func NewHandler(getFacade FacadeProvider, identity Identity) http.Handler {
-	return Handler{getFacade: getFacade, identity: identity}
+// NewHandler builds the Bookius booking HTTP handler.
+//
+// identity may be nil, in which case every request is treated as anonymous
+// (bookings_create still works; booking_types_create always 401s).
+//
+// membership may NOT be usefully nil: booking_types_create fails closed without
+// it. Defining what becomes bookable under a space is an operator action, and
+// a handler that cannot check who operates a space has no business performing
+// one. This is deliberately a required constructor argument so a host that has
+// not wired membership fails to compile rather than silently serving the old,
+// unauthorized behaviour.
+func NewHandler(getFacade FacadeProvider, identity Identity, membership SpaceMembership) http.Handler {
+	return Handler{getFacade: getFacade, identity: identity, membership: membership}
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +111,11 @@ type bookingTypeBody struct {
 	ConfirmationMode string `json:"confirmationMode,omitempty"`
 	Visibility       string `json:"visibility,omitempty"`
 	Capacity         int    `json:"capacity,omitempty"`
+	// Opt-in booking-time guards, same forward-compatible posture as capacity.
+	// enforceNoOverlap is what a caller modelling one physical resource wants;
+	// it is rejected alongside a capacity above 1.
+	EnforceSlotDuration bool `json:"enforceSlotDuration,omitempty"`
+	EnforceNoOverlap    bool `json:"enforceNoOverlap,omitempty"`
 }
 
 type createBookingTypeRequestBody struct {
@@ -99,26 +124,30 @@ type createBookingTypeRequestBody struct {
 }
 
 type bookingTypeView struct {
-	ID               string `json:"id"`
-	SpaceID          string `json:"spaceID"`
-	Title            string `json:"title"`
-	Slug             string `json:"slug"`
-	Description      string `json:"description,omitempty"`
-	DurationMinutes  int    `json:"durationMinutes"`
-	TargetKind       string `json:"targetKind"`
-	ConfirmationMode string `json:"confirmationMode"`
-	Visibility       string `json:"visibility,omitempty"`
-	Capacity         int    `json:"capacity"`
-	CreatedAt        string `json:"createdAt"`
+	ID                  string `json:"id"`
+	SpaceID             string `json:"spaceID"`
+	Title               string `json:"title"`
+	Slug                string `json:"slug"`
+	Description         string `json:"description,omitempty"`
+	DurationMinutes     int    `json:"durationMinutes"`
+	TargetKind          string `json:"targetKind"`
+	ConfirmationMode    string `json:"confirmationMode"`
+	Visibility          string `json:"visibility,omitempty"`
+	Capacity            int    `json:"capacity"`
+	EnforceSlotDuration bool   `json:"enforceSlotDuration,omitempty"`
+	EnforceNoOverlap    bool   `json:"enforceNoOverlap,omitempty"`
+	CreatedAt           string `json:"createdAt"`
 }
 
-// createBookingType requires a verified caller (this is an operator action —
-// it defines what becomes bookable). It authenticates the caller but does
-// NOT yet authorize that the caller administers req.SpaceID: any signed-in
-// Sneat user can create a booking type under any spaceID. That is a known,
-// explicitly-reported gap (see the task's final report), not an oversight —
-// closing it needs a Spaceus membership port this task's timebox did not
-// cover.
+// createBookingType requires a verified caller who is a member of the target
+// space. This is an operator action — it defines what becomes bookable, and
+// under whose name — so authentication alone was never enough: until this
+// check existed, any signed-in Sneat user could create booking types under any
+// space's ID, including a space they had never heard of.
+//
+// Membership is required, not optional. A nil port or an unanswerable lookup
+// refuses the request: "we could not determine whether you operate this space"
+// must never resolve to "go ahead".
 func (h Handler) createBookingType(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.userID(r)
 	if !ok || userID == "" {
@@ -130,21 +159,40 @@ func (h Handler) createBookingType(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid booking type request")
 		return
 	}
+	if strings.TrimSpace(body.SpaceID) == "" {
+		writeError(w, http.StatusBadRequest, "spaceID is required")
+		return
+	}
+	if h.membership == nil {
+		writeError(w, http.StatusForbidden, "not allowed to create booking types for this space")
+		return
+	}
+	isMember, err := h.membership.IsMember(r.Context(), userID, body.SpaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to verify space membership")
+		return
+	}
+	if !isMember {
+		writeError(w, http.StatusForbidden, "not allowed to create booking types for this space")
+		return
+	}
 	f, err := h.getFacade(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "unable to create booking type")
 		return
 	}
 	created, err := f.CreateBookingType(r.Context(), facade4bookius.CreateBookingTypeRequest{
-		SpaceID:          body.SpaceID,
-		Title:            body.BookingType.Title,
-		Slug:             body.BookingType.Slug,
-		Description:      body.BookingType.Description,
-		DurationMinutes:  body.BookingType.DurationMinutes,
-		TargetKind:       models4bookius.BookingTargetKind(body.BookingType.TargetKind),
-		ConfirmationMode: models4bookius.BookingConfirmationMode(body.BookingType.ConfirmationMode),
-		Visibility:       models4bookius.BookingVisibility(body.BookingType.Visibility),
-		Capacity:         body.BookingType.Capacity,
+		SpaceID:             body.SpaceID,
+		Title:               body.BookingType.Title,
+		Slug:                body.BookingType.Slug,
+		Description:         body.BookingType.Description,
+		DurationMinutes:     body.BookingType.DurationMinutes,
+		TargetKind:          models4bookius.BookingTargetKind(body.BookingType.TargetKind),
+		ConfirmationMode:    models4bookius.BookingConfirmationMode(body.BookingType.ConfirmationMode),
+		Visibility:          models4bookius.BookingVisibility(body.BookingType.Visibility),
+		Capacity:            body.BookingType.Capacity,
+		EnforceSlotDuration: body.BookingType.EnforceSlotDuration,
+		EnforceNoOverlap:    body.BookingType.EnforceNoOverlap,
 	})
 	if err != nil {
 		writeBookingTypeError(w, err)
@@ -155,6 +203,7 @@ func (h Handler) createBookingType(w http.ResponseWriter, r *http.Request) {
 		Description: created.Description, DurationMinutes: created.DurationMinutes,
 		TargetKind: string(created.TargetKind), ConfirmationMode: string(created.ConfirmationMode),
 		Visibility: string(created.Visibility), Capacity: created.Capacity,
+		EnforceSlotDuration: created.EnforceSlotDuration, EnforceNoOverlap: created.EnforceNoOverlap,
 		CreatedAt: created.CreatedAt.UTC().Format(time.RFC3339),
 	})
 }

@@ -22,7 +22,21 @@ type stubIdentity struct {
 
 func (s stubIdentity) UserID(context.Context, string) (string, bool) { return s.userID, s.ok }
 
+// stubMembership answers a fixed verdict for every space.
+type stubMembership struct {
+	isMember bool
+	err      error
+}
+
+func (m stubMembership) IsMember(context.Context, string, string) (bool, error) {
+	return m.isMember, m.err
+}
+
 func newTestHandler(t *testing.T, identity Identity) http.Handler {
+	return newTestHandlerWith(t, identity, stubMembership{isMember: true})
+}
+
+func newTestHandlerWith(t *testing.T, identity Identity, membership SpaceMembership) http.Handler {
 	t.Helper()
 	var seq atomic.Int64
 	now := time.Date(2026, 8, 17, 9, 0, 0, 0, time.UTC)
@@ -30,7 +44,7 @@ func newTestHandler(t *testing.T, identity Identity) http.Handler {
 		Now:   func() time.Time { return now },
 		NewID: func() string { return fmt.Sprintf("id-%d", seq.Add(1)) },
 	})
-	return NewHandler(func(context.Context) (*facade4bookius.Facade, error) { return f, nil }, identity)
+	return NewHandler(func(context.Context) (*facade4bookius.Facade, error) { return f, nil }, identity, membership)
 }
 
 func post(t *testing.T, h http.Handler, path string, body any, auth string) *httptest.ResponseRecorder {
@@ -270,5 +284,95 @@ func TestCreateBooking_NegativePartySizeIs400(t *testing.T) {
 	}, "")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for a negative party size, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Defining what becomes bookable under a space is an operator action. Until
+// this check existed the endpoint authenticated but did not authorize, so any
+// signed-in Sneat user could create booking types under any space's ID —
+// including a space they had never heard of.
+func TestCreateBookingType_RequiresSpaceMembership(t *testing.T) {
+	h := newTestHandlerWith(t, stubIdentity{userID: "outsider", ok: true}, stubMembership{isMember: false})
+	rec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		SpaceID:     "space-someone-elses",
+		BookingType: bookingTypeBody{Title: "Table", Slug: "table-x", DurationMinutes: 60, TargetKind: "table"},
+	}, "outsider-token")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for a non-member, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// "We could not determine whether you operate this space" must never resolve
+// to "go ahead".
+func TestCreateBookingType_UnansweredMembershipIsRefused(t *testing.T) {
+	h := newTestHandlerWith(t, stubIdentity{userID: "operator", ok: true}, stubMembership{err: context.DeadlineExceeded})
+	rec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		SpaceID:     "space-1",
+		BookingType: bookingTypeBody{Title: "Table", Slug: "table-y", DurationMinutes: 60, TargetKind: "table"},
+	}, "operator-token")
+	if rec.Code == http.StatusCreated {
+		t.Fatal("a booking type was created while membership was unverifiable")
+	}
+}
+
+// A host that never wired the membership port fails closed rather than serving
+// the old, unauthorized behaviour.
+func TestCreateBookingType_NilMembershipFailsClosed(t *testing.T) {
+	h := newTestHandlerWith(t, stubIdentity{userID: "operator", ok: true}, nil)
+	rec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		SpaceID:     "space-1",
+		BookingType: bookingTypeBody{Title: "Table", Slug: "table-z", DurationMinutes: 60, TargetKind: "table"},
+	}, "operator-token")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 with no membership port, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCreateBookingType_RequiresSpaceID(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{userID: "operator", ok: true})
+	rec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		BookingType: bookingTypeBody{Title: "Table", Slug: "table-nospace", DurationMinutes: 60, TargetKind: "table"},
+	}, "operator-token")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 with no spaceID, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The guard flags round-trip over HTTP, so a caller modelling one physical
+// resource can opt in without a contract release.
+func TestCreateBookingType_GuardFlagsRoundTripOverHTTP(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{userID: "operator", ok: true})
+	rec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		SpaceID: "space-1",
+		BookingType: bookingTypeBody{
+			Title: "Table 1", Slug: "table-guarded-http", DurationMinutes: 180, TargetKind: "table",
+			Capacity: 1, EnforceNoOverlap: true, EnforceSlotDuration: true,
+		},
+	}, "operator-token")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var view bookingTypeView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.EnforceNoOverlap || !view.EnforceSlotDuration {
+		t.Errorf("guard flags did not survive the wire: %+v", view)
+	}
+}
+
+// The contradictory pair is refused at the edge with a 400, not silently
+// downgraded to capacity 1.
+func TestCreateBookingType_OverlapGuardWithCapacityAboveOneIs400(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{userID: "operator", ok: true})
+	rec := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{
+		SpaceID: "space-1",
+		BookingType: bookingTypeBody{
+			Title: "Room", Slug: "room-contradiction", DurationMinutes: 60, TargetKind: "room",
+			Capacity: 6, EnforceNoOverlap: true,
+		},
+	}, "operator-token")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
