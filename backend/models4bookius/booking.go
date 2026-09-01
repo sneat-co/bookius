@@ -51,9 +51,31 @@ type BookingTypeDbo struct {
 	// Capacity is how many concurrent bookings the SAME exact requested slot
 	// (identical start+end) may hold before CreateBooking refuses further
 	// requests. Defaults to 1 (a single table/slot) when zero on create.
-	Capacity  int       `json:"capacity" firestore:"capacity"`
-	CreatedAt time.Time `json:"createdAt" firestore:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt" firestore:"updatedAt"`
+	Capacity int `json:"capacity" firestore:"capacity"`
+	// EnforceSlotDuration makes CreateBooking refuse a requested window whose
+	// length is not exactly DurationMinutes.
+	//
+	// Off by default, because DurationMinutes has always been advisory
+	// metadata for the booking page and turning it into a hard rule would
+	// break every caller that books a window of its own choosing.
+	EnforceSlotDuration bool `json:"enforceSlotDuration,omitempty" firestore:"enforceSlotDuration,omitempty"`
+	// EnforceNoOverlap makes CreateBooking refuse a requested window that
+	// overlaps a live booking already held against this booking type.
+	//
+	// Capacity alone does not give this. It is keyed on the EXACT window, so
+	// 18:00-21:00 and 19:00-22:00 hash to two different capacity targets and
+	// both succeed — which is correct for a booking type representing N
+	// interchangeable seats, and catastrophic for one representing a single
+	// physical thing. A venue holding one table would seat two parties at it
+	// and neither the backend nor the browser would object.
+	//
+	// Off by default: the existing HTTP booking path and every consumer that
+	// predates this field keep the old behaviour untouched. A caller that
+	// models one bookable object as one capacity-1 booking type should turn it
+	// on.
+	EnforceNoOverlap bool      `json:"enforceNoOverlap,omitempty" firestore:"enforceNoOverlap,omitempty"`
+	CreatedAt        time.Time `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt" firestore:"updatedAt"`
 }
 
 // Validate checks structural invariants of the booking-type record.

@@ -17,6 +17,7 @@ import (
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	"github.com/sneat-co/sneat-go-core/slugs"
+	"github.com/strongo/logus"
 	"github.com/strongo/validation"
 )
 
@@ -47,6 +48,12 @@ type CreateBookingTypeRequest struct {
 	// Capacity is how many concurrent bookings the same exact slot may hold.
 	// Zero defaults to 1.
 	Capacity int
+	// EnforceSlotDuration and EnforceNoOverlap are opt-in booking-time guards.
+	// See their doc comments on models4bookius.BookingTypeDbo — in particular
+	// why a capacity-1 booking type for a single physical resource wants
+	// EnforceNoOverlap on.
+	EnforceSlotDuration bool
+	EnforceNoOverlap    bool
 }
 
 func (r CreateBookingTypeRequest) validate() error {
@@ -148,6 +155,8 @@ func (f *Facade) CreateBookingType(ctx context.Context, req CreateBookingTypeReq
 		entry.Data.ConfirmationMode = confirmationMode
 		entry.Data.Visibility = req.Visibility
 		entry.Data.Capacity = capacity
+		entry.Data.EnforceSlotDuration = req.EnforceSlotDuration
+		entry.Data.EnforceNoOverlap = req.EnforceNoOverlap
 		entry.Data.CreatedAt = now
 		entry.Data.UpdatedAt = now
 		if err := entry.Data.Validate(); err != nil {
@@ -172,6 +181,39 @@ func (f *Facade) GetBookingType(ctx context.Context, id string) (BookingType, er
 		return BookingType{}, err
 	}
 	return BookingType{ID: id, BookingTypeDbo: *entry.Data}, nil
+}
+
+// ResolveBookingTypeIDBySlug returns the booking type a (space, slug) pair
+// names, in a single document read and no query.
+//
+// This is the way back from ErrBookingTypeSlugTaken. Without it, a caller that
+// claimed a slug and then lost the returned id — a crash between the claim and
+// recording it, a dropped write, a redeploy mid-provision — could never
+// recover: CreateBookingType would refuse the slug forever and the resource
+// became permanently unbookable. The claim already stores the target id, so
+// the fix is to read it rather than to weaken the uniqueness guarantee.
+//
+// A released or renamed slug (a tombstone) reports ErrBookingTypeNotFound: the
+// slug no longer names a live booking type, and a caller that treated a
+// tombstone as provisioned would attach bookings to a type nothing points at.
+func (f *Facade) ResolveBookingTypeIDBySlug(ctx context.Context, spaceID, slug string) (string, error) {
+	if strings.TrimSpace(spaceID) == "" {
+		return "", validation.NewErrRequestIsMissingRequiredField("spaceID")
+	}
+	if strings.TrimSpace(slug) == "" {
+		return "", validation.NewErrRequestIsMissingRequiredField("slug")
+	}
+	info, err := slugs.Resolve(ctx, f.db, bookingTypeSlugNamespace(spaceID), slug)
+	if err != nil {
+		if slugs.IsSlugNotFound(err) {
+			return "", ErrBookingTypeNotFound
+		}
+		return "", fmt.Errorf("resolve booking type slug: %w", err)
+	}
+	if info.Tombstoned {
+		return "", ErrBookingTypeNotFound
+	}
+	return info.TargetID, nil
 }
 
 // CreateBookingRequest is a customer's request to book against a BookingType.
@@ -255,6 +297,25 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 			}
 			return fmt.Errorf("get booking type: %w", err)
 		}
+		// Every read must precede every write (Firestore's rule), so both
+		// opt-in guards run here, before anything is inserted.
+		if bookingType.Data.EnforceSlotDuration {
+			want := time.Duration(bookingType.Data.DurationMinutes) * time.Minute
+			if got := req.RequestedSlot.End.Sub(req.RequestedSlot.Start); got != want {
+				return validation.NewErrBadRequestFieldValue("requestedSlot",
+					fmt.Sprintf("must be exactly %d minutes, got %d", bookingType.Data.DurationMinutes, int(got/time.Minute)))
+			}
+		}
+		if bookingType.Data.EnforceNoOverlap {
+			clash, err := f.overlappingBooking(ctx, tx, req.BookingTypeID, req.RequestedSlot)
+			if err != nil {
+				return err
+			}
+			if clash {
+				return ErrBookingSlotFull
+			}
+		}
+
 		target := dal4bookius.NewBookingSlotTargetEntry(targetKey)
 		newTarget := false
 		if err := tx.Get(ctx, target.Record); err != nil {
@@ -367,11 +428,25 @@ func (f *Facade) CancelBooking(ctx context.Context, id string) error {
 			if !record.IsNotFound(err) {
 				return fmt.Errorf("get booking slot target: %w", err)
 			}
-			// No target means no capacity is held; still cancel the booking.
+			// A CONFIRMED booking whose capacity target has vanished is a bug
+			// state, not a routine one: CreateBooking writes the two records in
+			// one transaction, so the only ways here are a lost write, a bad
+			// migration, or a deletion behind the facade's back. The
+			// cancellation still succeeds — the caller asked for this booking to
+			// be cancelled and it is — but it must not pass silently, because
+			// the same corruption means capacity is being counted wrong for
+			// every other booking on this slot.
+			logus.Errorf(ctx, "bookius: booking %s is confirmed but its slot target %s is missing; capacity accounting for booking type %s is corrupt",
+				id, targetKey, entry.Data.BookingTypeID)
 			releaseSlot = false
 		}
 		if releaseSlot {
 			if _, held := target.Data.OccupiedBookings[id]; !held {
+				// Same bug state, one level in: the target exists but has
+				// forgotten a booking that is still confirmed, so its occupancy
+				// count is short and the slot will oversell.
+				logus.Errorf(ctx, "bookius: slot target %s does not hold confirmed booking %s; occupancy for booking type %s is undercounted",
+					targetKey, id, entry.Data.BookingTypeID)
 				releaseSlot = false
 			}
 		}
@@ -426,6 +501,38 @@ func (f *Facade) ListBookingsForSlotRange(ctx context.Context, bookingTypeID str
 	})
 }
 
+// ListBookingsForSlotRangeByTypes is ListBookingsForSlotRange for a set of
+// booking types at once, ordered by slot start.
+//
+// It exists because the single-type call costs a full collection scan (see
+// listBookings), so a caller asking "what is booked across my twelve tables
+// today" paid for twelve scans of the same collection to build one view. One
+// scan answers all of them. An empty or nil set matches nothing rather than
+// everything — "no resources" must never silently mean "every resource".
+func (f *Facade) ListBookingsForSlotRangeByTypes(
+	ctx context.Context, bookingTypeIDs []string, from, to time.Time,
+) ([]Booking, error) {
+	if len(bookingTypeIDs) == 0 {
+		return nil, nil
+	}
+	wanted := make(map[string]bool, len(bookingTypeIDs))
+	for _, id := range bookingTypeIDs {
+		if strings.TrimSpace(id) != "" {
+			wanted[id] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	return f.listBookings(ctx, func(b *models4bookius.BookingDbo) bool {
+		if !wanted[b.BookingTypeID] {
+			return false
+		}
+		start := b.RequestedSlot.Start
+		return !start.Before(from) && start.Before(to)
+	})
+}
+
 // listBookings reads the bookings collection and returns the live ones matching
 // keep, ordered by slot start.
 //
@@ -434,6 +541,38 @@ func (f *Facade) ListBookingsForSlotRange(ctx context.Context, bookingTypeID str
 // of it, which the fleet does not reliably do. That trade is fine at venue
 // scale and should be revisited with a real index if the collection grows.
 func (f *Facade) listBookings(ctx context.Context, keep func(*models4bookius.BookingDbo) bool) ([]Booking, error) {
+	return listBookingsWith(ctx, f.db, keep)
+}
+
+// overlappingBooking reports whether any live booking on this booking type
+// already covers part of the requested window.
+//
+// The read runs inside the caller's transaction, so a second booking racing for
+// the same window serializes against this one rather than slipping past a check
+// that happened before either write. Like every other read in this package it
+// filters in Go rather than by field query, so no composite index has to be
+// deployed ahead of it — the same trade recorded on listBookings, and it is why
+// this guard is opt-in rather than universal.
+func (f *Facade) overlappingBooking(
+	ctx context.Context, tx dal.ReadwriteTransaction, bookingTypeID string, slot models4bookius.BookingSlot,
+) (bool, error) {
+	clashes, err := listBookingsWith(ctx, tx, func(b *models4bookius.BookingDbo) bool {
+		if b.BookingTypeID != bookingTypeID {
+			return false
+		}
+		// Half-open [start, end): windows that merely touch do not overlap, so
+		// an 18:00-21:00 hold leaves 21:00 free.
+		return b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End)
+	})
+	if err != nil {
+		return false, fmt.Errorf("check overlapping bookings: %w", err)
+	}
+	return len(clashes) > 0, nil
+}
+
+func listBookingsWith(
+	ctx context.Context, executor dal.QueryExecutor, keep func(*models4bookius.BookingDbo) bool,
+) ([]Booking, error) {
 	q := dal.From(dal.NewRootCollectionRef(const4bookius.BookingsCollection, "")).
 		NewQuery().
 		SelectIntoRecord(func() record.Record {
@@ -442,7 +581,7 @@ func (f *Facade) listBookings(ctx context.Context, keep func(*models4bookius.Boo
 				new(models4bookius.BookingDbo),
 			).SetError(nil)
 		})
-	records, err := dal.ExecuteQueryAndReadAllToRecords(ctx, q, f.db)
+	records, err := dal.ExecuteQueryAndReadAllToRecords(ctx, q, executor)
 	if err != nil {
 		return nil, err
 	}
