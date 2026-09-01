@@ -200,7 +200,16 @@ func (r CreateBookingRequest) validate() error {
 	if strings.TrimSpace(r.VisitorName) == "" {
 		return validation.NewErrRequestIsMissingRequiredField("visitorName")
 	}
-	if strings.TrimSpace(r.VisitorEmail) == "" || !strings.Contains(r.VisitorEmail, "@") {
+	// A signed-in booker is identified by UserID, so the visitor email is
+	// optional for them — the account already carries their contact details,
+	// and demanding it again forces every calling product to collect a detail
+	// it does not have. For an anonymous visitor the email is the only way to
+	// reach the booker, so it stays required. A supplied email is validated
+	// either way.
+	if strings.TrimSpace(r.UserID) == "" && strings.TrimSpace(r.VisitorEmail) == "" {
+		return validation.NewErrRequestIsMissingRequiredField("visitorEmail")
+	}
+	if r.VisitorEmail != "" && !strings.Contains(r.VisitorEmail, "@") {
 		return validation.NewErrBadRequestFieldValue("visitorEmail", "must be a valid email address")
 	}
 	return nil
