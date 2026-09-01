@@ -30,4 +30,15 @@ const (
 	// slots: one document per (bookingTypeID, exact requested slot), holding
 	// the live occupancy that CreateBooking checks and updates atomically.
 	BookingSlotTargetsCollection = "bookiusBookingSlotTargets"
+	// BookingTypeLocksCollection holds one contention document per booking
+	// type, used only by the EnforceNoOverlap guard.
+	//
+	// It exists because the overlap check is a QUERY, and a query cannot be
+	// relied upon to join a transaction's read set: dalgo's Firestore adapter
+	// routes every query through the plain client, not the transaction, so the
+	// overlap scan is an ordinary read and two concurrent bookings on
+	// DIFFERENT overlapping windows share no written document to contend on.
+	// Reading and writing this one document inside the transaction gives them
+	// something to collide over — see facade4bookius.CreateBooking.
+	BookingTypeLocksCollection = "bookiusBookingTypeLocks"
 )

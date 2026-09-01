@@ -43,3 +43,15 @@ func NewBookingSlotTargetEntry(compositeKey string) (entry BookingSlotTargetEntr
 	entry.Record = record.NewRecordWithData(key, entry.Data)
 	return
 }
+
+// BookingTypeLockEntry is the per-booking-type contention entry.
+type BookingTypeLockEntry = record.DataWithID[string, *models4bookius.BookingTypeLockDbo]
+
+// NewBookingTypeLockEntry builds the contention entry for one booking type.
+func NewBookingTypeLockEntry(bookingTypeID string) (entry BookingTypeLockEntry) {
+	key := record.NewKeyWithID(const4bookius.BookingTypeLocksCollection, bookingTypeID)
+	entry.ID, entry.FullID, entry.Key = bookingTypeID, bookingTypeID, key
+	entry.Data = new(models4bookius.BookingTypeLockDbo)
+	entry.Record = record.NewRecordWithData(key, entry.Data)
+	return
+}

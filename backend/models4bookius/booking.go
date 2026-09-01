@@ -103,6 +103,15 @@ func (b *BookingTypeDbo) Validate() error {
 	if b.Capacity <= 0 {
 		return validation.NewErrBadRecordFieldValue("capacity", "must be greater than 0")
 	}
+	// EnforceNoOverlap means "this booking type stands for ONE physical thing",
+	// which is a statement about capacity 1. Accepting it alongside a larger
+	// capacity would silently downgrade the type to capacity 1 — the overlap
+	// guard refuses the second booking whatever Capacity says — so a caller who
+	// asked for six concurrent seats would get one and no explanation.
+	if b.EnforceNoOverlap && b.Capacity > 1 {
+		return validation.NewErrBadRecordFieldValue("enforceNoOverlap",
+			"cannot be combined with a capacity above 1: the overlap guard already limits the slot to one booking")
+	}
 	return nil
 }
 
@@ -165,6 +174,21 @@ type BookingDbo struct {
 	Message      string    `json:"message,omitempty" firestore:"message,omitempty"`
 	CreatedAt    time.Time `json:"createdAt" firestore:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt" firestore:"updatedAt"`
+}
+
+// BookingTypeLockDbo is the contention document for one booking type. It
+// carries no meaning of its own — Seq exists purely so every writer performs a
+// REAL mutation and therefore genuinely conflicts with a concurrent one.
+//
+// Firestore aborts a transaction whose read set changed before commit. A write
+// that set a field to the value it already held would still count, but a
+// monotonically increasing counter makes the contention obvious to anyone
+// reading the document in the console, and makes "who last took this lock"
+// answerable.
+type BookingTypeLockDbo struct {
+	BookingTypeID string    `json:"bookingTypeID" firestore:"bookingTypeID"`
+	Seq           int64     `json:"seq" firestore:"seq"`
+	UpdatedAt     time.Time `json:"updatedAt" firestore:"updatedAt"`
 }
 
 // BookingSlotTargetDbo is Bookius' capacity authority for a single (booking

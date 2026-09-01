@@ -3,12 +3,16 @@ package facade4bookius
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
+	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
+	"github.com/strongo/validation"
 )
 
 func windowRequest(bookingTypeID, visitor string, start time.Time, d time.Duration) CreateBookingRequest {
@@ -382,5 +386,178 @@ func TestListBookingsForSlotRangeByTypes_EmptySetMatchesNothing(t *testing.T) {
 				t.Errorf("got %d bookings, want none", len(got))
 			}
 		})
+	}
+}
+
+// readLockSeq returns the contention document's Seq, or -1 when the document
+// does not exist.
+func readLockSeq(t *testing.T, f *Facade, bookingTypeID string) int64 {
+	t.Helper()
+	entry := dal4bookius.NewBookingTypeLockEntry(bookingTypeID)
+	if err := f.db.Get(context.Background(), entry.Record); err != nil {
+		if record.IsNotFound(err) {
+			return -1
+		}
+		t.Fatalf("reading the booking type lock: %v", err)
+	}
+	return entry.Data.Seq
+}
+
+// Two goroutines racing for OVERLAPPING BUT DIFFERENT windows on one table.
+//
+// This is the case the exact-window capacity target cannot catch: the two
+// bookings write different booking documents AND different slot-target
+// documents, so without the contention document they share nothing to conflict
+// on and both commit.
+//
+// NOTE ON WHAT THIS TEST PROVES. The in-memory dalgo backend tracks its read
+// set at collection granularity, so it detects the phantom and would pass this
+// test even with the guard removed. Firestore would not: its adapter routes
+// queries through the plain client, never the transaction, so the overlap scan
+// contributes nothing to the read set. That is exactly why the mechanism
+// assertions below exist — they check the contention document is really read
+// and written inside the transaction, which is the part that has to be true for
+// production to behave like this test.
+func TestCreateBooking_ConcurrentOverlappingWindowsCannotBothWin(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	req := bookingTypeRequest("table-race")
+	req.EnforceNoOverlap = true
+	bt, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := now.Add(time.Hour)
+	var wg sync.WaitGroup
+	results := make(chan error, 2)
+	// Deliberately DIFFERENT windows that overlap: 10:00-13:00 and 11:00-14:00.
+	for i, offset := range []time.Duration{0, time.Hour} {
+		wg.Add(1)
+		go func(i int, offset time.Duration) {
+			defer wg.Done()
+			_, err := f.CreateBooking(ctx, windowRequest(bt.ID, fmt.Sprintf("racer%d", i), start.Add(offset), 3*time.Hour))
+			results <- err
+		}(i, offset)
+	}
+	wg.Wait()
+	close(results)
+
+	var succeeded, refused int
+	for err := range results {
+		switch {
+		case err == nil:
+			succeeded++
+		case errors.Is(err, ErrBookingSlotFull):
+			refused++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if succeeded != 1 || refused != 1 {
+		t.Errorf("got %d succeeded and %d refused, want exactly one of each — the table was double-booked",
+			succeeded, refused)
+	}
+}
+
+// MECHANISM: the contention document must be written inside the booking's
+// transaction, and only for booking types that opted in.
+func TestCreateBooking_OverlapGuardWritesTheContentionDocument(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	guarded := bookingTypeRequest("table-guarded")
+	guarded.EnforceNoOverlap = true
+	withGuard, err := f.CreateBookingType(ctx, guarded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := f.CreateBookingType(ctx, bookingTypeRequest("table-plain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if seq := readLockSeq(t, f, withGuard.ID); seq != -1 {
+		t.Errorf("a contention document existed before any booking (seq %d)", seq)
+	}
+
+	start := now.Add(time.Hour)
+	if _, err = f.CreateBooking(ctx, windowRequest(withGuard.ID, "ada", start, 3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if seq := readLockSeq(t, f, withGuard.ID); seq != 1 {
+		t.Errorf("contention seq = %d after one booking, want 1", seq)
+	}
+	// A second, non-overlapping booking bumps it again: every writer on this
+	// booking type must touch the same document, or they cannot collide.
+	if _, err = f.CreateBooking(ctx, windowRequest(withGuard.ID, "grace", start.Add(3*time.Hour), 3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if seq := readLockSeq(t, f, withGuard.ID); seq != 2 {
+		t.Errorf("contention seq = %d after two bookings, want 2", seq)
+	}
+
+	// A booking type that did not opt in pays no contention cost at all.
+	if _, err = f.CreateBooking(ctx, windowRequest(plain.ID, "hedy", start, 3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if seq := readLockSeq(t, f, plain.ID); seq != -1 {
+		t.Errorf("a booking type without the guard got a contention document (seq %d)", seq)
+	}
+}
+
+// MECHANISM: the contention bump must be part of the transaction, not a
+// side-effect beside it. A refused booking must leave the document untouched —
+// if the bump survived a failed attempt, it would be running outside the
+// transaction and could not serialize anything.
+func TestCreateBooking_RefusedBookingDoesNotBumpTheContentionDocument(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+
+	req := bookingTypeRequest("table-rollback")
+	req.EnforceNoOverlap = true
+	bt, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := now.Add(time.Hour)
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "ada", start, 3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	before := readLockSeq(t, f, bt.ID)
+
+	// Refused by the overlap guard.
+	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "grace", start.Add(time.Hour), 3*time.Hour)); !errors.Is(err, ErrBookingSlotFull) {
+		t.Fatalf("expected ErrBookingSlotFull, got %v", err)
+	}
+	if after := readLockSeq(t, f, bt.ID); after != before {
+		t.Errorf("contention seq moved from %d to %d on a REFUSED booking; the bump is not inside the transaction",
+			before, after)
+	}
+}
+
+// The guard and a capacity above 1 are contradictory: the guard would silently
+// hold the type to one booking whatever capacity said.
+func TestCreateBookingType_RejectsOverlapGuardWithCapacityAboveOne(t *testing.T) {
+	now := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	req := bookingTypeRequest("table-contradiction")
+	req.EnforceNoOverlap = true
+	req.Capacity = 6
+	_, err := f.CreateBookingType(context.Background(), req)
+	if err == nil {
+		t.Fatal("accepted EnforceNoOverlap alongside capacity 6")
+	}
+	if !validation.IsValidationError(err) {
+		t.Errorf("expected a validation error, got %v", err)
+	}
+	// Capacity 1 is the coherent combination and must still work.
+	req.Capacity = 1
+	if _, err = f.CreateBookingType(context.Background(), req); err != nil {
+		t.Errorf("EnforceNoOverlap with capacity 1 was refused: %v", err)
 	}
 }
