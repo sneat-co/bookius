@@ -125,13 +125,17 @@ type BookingDbo struct {
 	BookingPageID string       `json:"bookingPageID,omitempty" firestore:"bookingPageID,omitempty"`
 	State         BookingState `json:"state" firestore:"state"`
 	RequestedSlot BookingSlot  `json:"requestedSlot" firestore:"requestedSlot"`
-	VisitorName   string       `json:"visitorName" firestore:"visitorName"`
-	VisitorEmail  string       `json:"visitorEmail" firestore:"visitorEmail"`
-	VisitorPhone  string       `json:"visitorPhone,omitempty" firestore:"visitorPhone,omitempty"`
-	Subject       string       `json:"subject,omitempty" firestore:"subject,omitempty"`
-	Message       string       `json:"message,omitempty" firestore:"message,omitempty"`
-	CreatedAt     time.Time    `json:"createdAt" firestore:"createdAt"`
-	UpdatedAt     time.Time    `json:"updatedAt" firestore:"updatedAt"`
+	// UserID is the signed-in Sneat user responsible for the booking, when
+	// there is one. Optional: Bookius' original case is an anonymous visitor
+	// booking a slot on a public page, and that must keep working.
+	UserID       string    `json:"userID,omitempty" firestore:"userID,omitempty"`
+	VisitorName  string    `json:"visitorName" firestore:"visitorName"`
+	VisitorEmail string    `json:"visitorEmail" firestore:"visitorEmail"`
+	VisitorPhone string    `json:"visitorPhone,omitempty" firestore:"visitorPhone,omitempty"`
+	Subject      string    `json:"subject,omitempty" firestore:"subject,omitempty"`
+	Message      string    `json:"message,omitempty" firestore:"message,omitempty"`
+	CreatedAt    time.Time `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt" firestore:"updatedAt"`
 }
 
 // BookingSlotTargetDbo is Bookius' capacity authority for a single (booking
