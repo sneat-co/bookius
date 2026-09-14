@@ -5,9 +5,11 @@ import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
 import GoogleAnalytics from "../components/GoogleAnalytics.astro";
 
-// Set Bookius' GA4 Measurement ID from sneat-ops/data/ga-properties.json when
-// the book-online.app property is ready. Until then GA is inert.
-const GA_MEASUREMENT_ID = "G-XXXXXXXXXX";
+// GA4 Measurement ID for book-online.app — property 554120778 in the Sneat
+// account (134258358). NOTE: this landing is deployed to both book-online.app
+// and bookius.app (see wrangler.jsonc), so bookius.app traffic reports into the
+// book-online.app property until the two domains get separate deployments.
+const GA_MEASUREMENT_ID: string = "G-H4RMWN1HV6";
 
 interface Props {
   title?: string;
