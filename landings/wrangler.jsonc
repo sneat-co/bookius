@@ -1,22 +1,23 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Cloudflare Worker for the Bookius public landing + app split.
-  "name": "bookius",
-  "compatibility_date": "2026-06-23",
-  "workers_dev": true,
-  // Edge router: reserved public paths -> landing; everything else -> the
-  // root-mounted Angular SPA (index.app.html). run_worker_first makes the Worker
-  // authoritative for the split (see worker.js and docs/HOSTING.md).
-  "main": "worker.js",
+  // Assets-only: NO Worker script (no `main`, no `run_worker_first`). Every
+  // request is answered by Cloudflare static assets, which are free and never
+  // count against the Workers request quota (the Error 1027 cause). A path with
+  // a file gets that file; any other path gets the app shell, dist/index.html
+  // (200, URL kept), so app deep links need no route list. public/_redirects
+  // rewrites exactly `/` to the landing home (dist/landing.html) and holds the
+  // legacy 301s. See docs/HOSTING.md.
   "assets": {
     "directory": "./dist",
-    "binding": "ASSETS",
-    "run_worker_first": true,
-    "not_found_handling": "none"
+    "not_found_handling": "single-page-application"
   },
-  // The apex is canonical. `www` is attached only so the Worker can redirect
-  // legacy/browser-completed traffic away from the imported Namecheap parking
-  // record and onto the apex.
+  // Two product hosts share this one assets-only Worker; both apexes are
+  // canonical. The `www` hosts are attached only so a ZONE Redirect Rule (www ->
+  // apex, 301) can move legacy/browser-completed traffic away from the imported
+  // Namecheap parking record. Host-dependent content (bookius.app serves
+  // /bookius/ at "/" and its own robots.txt) is done by ZONE "Rewrite URL" rules
+  // on bookius.app, not by code: "/" -> "/bookius/" and "/robots.txt" ->
+  // "/bookius/robots.txt". See docs/HOSTING.md "bookius.app".
   "routes": [
     { "pattern": "book-online.app", "custom_domain": true },
     { "pattern": "www.book-online.app", "custom_domain": true },
