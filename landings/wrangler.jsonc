@@ -1,5 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // Cloudflare Worker for the Bookius public landing + app split.
+  "name": "bookius",
+  "compatibility_date": "2026-06-23",
+  "workers_dev": true,
   // Assets-only: NO Worker script (no `main`, no `run_worker_first`). Every
   // request is answered by Cloudflare static assets, which are free and never
   // count against the Workers request quota (the Error 1027 cause). A path with
