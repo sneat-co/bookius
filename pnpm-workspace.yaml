@@ -40,6 +40,7 @@ overrides:
   '@sneat/wizard': 0.27.41
 packages:
   - '.'
+  - 'libs/extensions/media-contract'
 
 allowBuilds:
   '@firebase/util': true
