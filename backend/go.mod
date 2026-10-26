@@ -8,7 +8,7 @@ require (
 	github.com/dal-go/dalgo v0.95.3
 	github.com/dal-go/record v0.1.5
 	github.com/sneat-co/sneat-ext-contracts/bookius v0.4.3
-	github.com/sneat-co/sneat-go-core v0.71.15-0.20261026091424-5b0c5c812b82
+	github.com/sneat-co/sneat-go-core v0.71.15-0.20261026093600-b44672c91bb3
 	github.com/strongo/logus v0.4.8
 	github.com/strongo/random v0.0.3
 	github.com/strongo/validation v0.0.17
