@@ -54,6 +54,14 @@ import {
         </ion-card-header>
         <ion-card-content>
           <ion-list>
+            <ion-item routerLink="../personal-booking"
+              ><ion-label
+                ><h2>Personal booking page</h2>
+                <p>
+                  Publish available times and view confirmed bookings.
+                </p></ion-label
+              ></ion-item
+            >
             <ion-item routerLink="../booking-types">
               <ion-icon name="albums-outline" slot="start" />
               <ion-label>
@@ -65,7 +73,9 @@ import {
               <ion-icon name="calendar-outline" slot="start" />
               <ion-label>
                 <h2>Bookings</h2>
-                <p>Pending, confirmed, rescheduled and cancelled reservations.</p>
+                <p>
+                  Pending, confirmed, rescheduled and cancelled reservations.
+                </p>
               </ion-label>
             </ion-item>
             <ion-item routerLink="../onboarding/small-business">

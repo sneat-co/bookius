@@ -40,6 +40,10 @@ const (
 // for 4, Monday board games night"). SpaceID+Slug is the human-facing
 // identity; ID is the opaque record key.
 type BookingTypeDbo struct {
+	PublicHandle     string                  `json:"publicHandle,omitempty" firestore:"publicHandle,omitempty"`
+	OwnerUserID      string                  `json:"ownerUserID,omitempty" firestore:"ownerUserID,omitempty"`
+	Timezone         string                  `json:"timezone,omitempty" firestore:"timezone,omitempty"`
+	AllowedSlots     []BookingSlot           `json:"allowedSlots,omitempty" firestore:"allowedSlots,omitempty"`
 	SpaceID          string                  `json:"spaceID" firestore:"spaceID"`
 	Title            string                  `json:"title" firestore:"title"`
 	Slug             string                  `json:"slug" firestore:"slug"`

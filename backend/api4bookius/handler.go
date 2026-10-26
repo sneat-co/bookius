@@ -77,6 +77,8 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case PublicPageGetPath, PublicPagePublishPath, PublicBookingCreatePath, OwnerBookingsListPath:
+		h.publicPage(w, r)
 	case BookingTypesCreatePath:
 		h.createBookingType(w, r)
 	case BookingsCreatePath:
