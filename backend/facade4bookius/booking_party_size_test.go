@@ -29,7 +29,7 @@ func TestCreateBooking_PartySizeRoundTrip(t *testing.T) {
 	if created.PartySize != 5 {
 		t.Fatalf("created.PartySize = %d, want 5", created.PartySize)
 	}
-	loaded, err := f.GetBooking(ctx, created.ID)
+	loaded, err := f.GetBooking(ctx, "space-1", created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,14 +94,14 @@ func TestListBookings_ReturnPartySize(t *testing.T) {
 	if _, err = f.CreateBooking(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	inRange, err := f.ListBookingsForSlotRange(ctx, bt.ID, start.Add(-time.Hour), start.Add(time.Hour))
+	inRange, err := f.ListBookingsForSlotRange(ctx, "space-1", bt.ID, start.Add(-time.Hour), start.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(inRange) != 1 || inRange[0].PartySize != 3 {
 		t.Fatalf("ListBookingsForSlotRange party size = %+v, want one booking of 3", inRange)
 	}
-	byUser, err := f.ListBookingsByUser(ctx, "user-1")
+	byUser, err := f.ListBookingsByUser(ctx, "space-1", "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}

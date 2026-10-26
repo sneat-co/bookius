@@ -141,7 +141,7 @@ func TestCreateBooking_NoAuthRequired_AndSecondBookingOnFullSlotIsRefused(t *tes
 
 	slotStart := "2026-08-17T18:00:00Z"
 	slotEnd := "2026-08-17T19:00:00Z"
-	first := post(t, h2, BookingsCreatePath, createBookingRequestBody{
+	first := post(t, h2, BookingsCreatePath, createBookingRequestBody{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slotBody{Start: slotStart, End: slotEnd},
 		VisitorName:   "alice",
@@ -151,7 +151,7 @@ func TestCreateBooking_NoAuthRequired_AndSecondBookingOnFullSlotIsRefused(t *tes
 		t.Fatalf("expected first booking to succeed with 201, got %d: %s", first.Code, first.Body.String())
 	}
 
-	second := post(t, h2, BookingsCreatePath, createBookingRequestBody{
+	second := post(t, h2, BookingsCreatePath, createBookingRequestBody{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slotBody{Start: slotStart, End: slotEnd},
 		VisitorName:   "bob",
@@ -171,7 +171,7 @@ func TestCreateBooking_NoAuthRequired_AndSecondBookingOnFullSlotIsRefused(t *tes
 
 func TestCreateBooking_UnknownBookingTypeIs404(t *testing.T) {
 	h := newTestHandler(t, nil)
-	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{
+	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{SpaceID: "space-1",
 		BookingTypeID: "missing",
 		RequestedSlot: slotBody{Start: "2026-08-17T18:00:00Z", End: "2026-08-17T19:00:00Z"},
 		VisitorName:   "alice",
@@ -184,7 +184,7 @@ func TestCreateBooking_UnknownBookingTypeIs404(t *testing.T) {
 
 func TestCreateBooking_InvalidBodyIs400(t *testing.T) {
 	h := newTestHandler(t, nil)
-	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{
+	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{SpaceID: "space-1",
 		BookingTypeID: "x",
 		RequestedSlot: slotBody{Start: "not-a-time", End: "2026-08-17T19:00:00Z"},
 		VisitorName:   "alice",
@@ -231,7 +231,7 @@ func TestCreateBooking_PartySizeRoundTripsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(typeRec.Body.Bytes(), &bt); err != nil {
 		t.Fatal(err)
 	}
-	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{
+	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slotBody{Start: "2026-09-01T18:00:00Z", End: "2026-09-01T19:00:00Z"},
 		PartySize:     5,
@@ -249,7 +249,7 @@ func TestCreateBooking_PartySizeRoundTripsOverHTTP(t *testing.T) {
 		t.Fatalf("bookingView.partySize = %d, want 5", view.PartySize)
 	}
 
-	omitted := post(t, h, BookingsCreatePath, createBookingRequestBody{
+	omitted := post(t, h, BookingsCreatePath, createBookingRequestBody{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slotBody{Start: "2026-09-01T18:00:00Z", End: "2026-09-01T19:00:00Z"},
 		VisitorName:   "bob",
@@ -275,7 +275,7 @@ func TestCreateBooking_NegativePartySizeIs400(t *testing.T) {
 	if err := json.Unmarshal(typeRec.Body.Bytes(), &bt); err != nil {
 		t.Fatal(err)
 	}
-	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{
+	rec := post(t, h, BookingsCreatePath, createBookingRequestBody{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slotBody{Start: "2026-09-01T18:00:00Z", End: "2026-09-01T19:00:00Z"},
 		PartySize:     -2,
@@ -374,5 +374,30 @@ func TestCreateBookingType_OverlapGuardWithCapacityAboveOneIs400(t *testing.T) {
 	}, "operator-token")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCreateBookingRequiresExplicitSafeSpaceWithoutRequiringVisitorAuth(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{})
+	for _, space := range []string{"", "bad/space", "bad%2Fspace", " space-1"} {
+		rr := post(t, h, BookingsCreatePath, createBookingRequestBody{SpaceID: space, BookingTypeID: "type", RequestedSlot: slotBody{Start: "2026-08-17T18:00:00Z", End: "2026-08-17T19:00:00Z"}, VisitorName: "visitor", VisitorEmail: "visitor@example.com"}, "")
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("scope %q status=%d body=%s", space, rr.Code, rr.Body.String())
+		}
+	}
+}
+
+type malformedScopeMembership struct{}
+
+func (malformedScopeMembership) IsMember(context.Context, string, string) (bool, error) {
+	panic("malformed scope reached membership storage")
+}
+func TestMalformedBookingTypeSpaceFailsBeforeMembershipAccess(t *testing.T) {
+	h := newTestHandlerWith(t, stubIdentity{userID: "operator", ok: true}, malformedScopeMembership{})
+	for _, space := range []string{"bad/space", "bad%2Fspace", " space-1"} {
+		rr := post(t, h, BookingTypesCreatePath, createBookingTypeRequestBody{SpaceID: space, BookingType: bookingTypeBody{Title: "Table", Slug: "table", DurationMinutes: 60, TargetKind: "table"}}, "token")
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("scope=%q status=%d", space, rr.Code)
+		}
 	}
 }

@@ -16,7 +16,7 @@ import (
 )
 
 func windowRequest(bookingTypeID, visitor string, start time.Time, d time.Duration) CreateBookingRequest {
-	return CreateBookingRequest{
+	return CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bookingTypeID,
 		RequestedSlot: models4bookius.BookingSlot{Start: start, End: start.Add(d)},
 		VisitorName:   visitor,
@@ -183,7 +183,7 @@ func TestCreateBooking_EnforceNoOverlap_IgnoresCancelledBookings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.CancelBooking(ctx, first.ID); err != nil {
+	if err = f.CancelBooking(ctx, "space-1", first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = f.CreateBooking(ctx, windowRequest(bt.ID, "grace", start.Add(time.Hour), 3*time.Hour)); err != nil {
@@ -294,17 +294,17 @@ func TestCancelBooking_ConfirmedBookingWithNoSlotTargetStillCancels(t *testing.T
 
 	// Delete the capacity target behind the booking's back: the state a lost
 	// write or a bad migration would leave.
-	target := dal4bookius.NewBookingSlotTargetEntry(bookingSlotTargetKey(booking.BookingTypeID, booking.RequestedSlot))
+	target := dal4bookius.NewBookingSlotTargetEntry("space-1", bookingSlotTargetKey(booking.BookingTypeID, booking.RequestedSlot))
 	if err = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		return tx.Delete(ctx, target.Key)
 	}); err != nil {
 		t.Fatalf("deleting the slot target: %v", err)
 	}
 
-	if err = f.CancelBooking(ctx, booking.ID); err != nil {
+	if err = f.CancelBooking(ctx, "space-1", booking.ID); err != nil {
 		t.Fatalf("CancelBooking: %v", err)
 	}
-	loaded, err := f.GetBooking(ctx, booking.ID)
+	loaded, err := f.GetBooking(ctx, "space-1", booking.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestListBookingsForSlotRangeByTypes(t *testing.T) {
 		}
 	}
 
-	got, err := f.ListBookingsForSlotRangeByTypes(ctx, []string{one.ID, two.ID}, day, day.Add(24*time.Hour))
+	got, err := f.ListBookingsForSlotRangeByTypes(ctx, "space-1", []string{one.ID, two.ID}, day, day.Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestListBookingsForSlotRangeByTypes_EmptySetMatchesNothing(t *testing.T) {
 		"only blank": {"", "   "},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := f.ListBookingsForSlotRangeByTypes(ctx, ids, now, now.Add(48*time.Hour))
+			got, err := f.ListBookingsForSlotRangeByTypes(ctx, "space-1", ids, now, now.Add(48*time.Hour))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -393,7 +393,7 @@ func TestListBookingsForSlotRangeByTypes_EmptySetMatchesNothing(t *testing.T) {
 // does not exist.
 func readLockSeq(t *testing.T, f *Facade, bookingTypeID string) int64 {
 	t.Helper()
-	entry := dal4bookius.NewBookingTypeLockEntry(bookingTypeID)
+	entry := dal4bookius.NewBookingTypeLockEntry("space-1", bookingTypeID)
 	if err := f.db.Get(context.Background(), entry.Record); err != nil {
 		if record.IsNotFound(err) {
 			return -1

@@ -3,11 +3,11 @@ package const4bookius
 // ExtensionID is the Bookius extension/module ID.
 const ExtensionID = "bookius"
 
-// Top-level dalgo collections.
+// Extension-owned dalgo collection names.
 const (
 	// VendorBotsCollection holds vendor bot registration records.
 	// Records are keyed by the bot's Code (Telegram username without @).
-	VendorBotsCollection = "bookiusVendorBots"
+	VendorBotsCollection = "vendorBots"
 	// CompetitionEntryTargetsCollection is Bookius' single capacity authority
 	// for Book Online competition entries.
 	CompetitionEntryTargetsCollection      = "bookiusCompetitionEntryTargets"
@@ -23,13 +23,13 @@ const (
 	// dedicated BookingTypeSlugsCollection has been migrated onto the shared
 	// github.com/sneat-co/sneat-go-core/slugs package, namespaced
 	// under spaces/{space}/ext/bookius/slugNamespaces/bookingType/claims.
-	BookingTypesCollection = "bookiusBookingTypes"
+	BookingTypesCollection = "bookingTypes"
 	// BookingsCollection holds individual booking records.
-	BookingsCollection = "bookiusBookings"
+	BookingsCollection = "bookings"
 	// BookingSlotTargetsCollection is Bookius' capacity authority for booking
 	// slots: one document per (bookingTypeID, exact requested slot), holding
 	// the live occupancy that CreateBooking checks and updates atomically.
-	BookingSlotTargetsCollection = "bookiusBookingSlotTargets"
+	BookingSlotTargetsCollection = "slotTargets"
 	// BookingTypeLocksCollection holds one contention document per booking
 	// type, used only by the EnforceNoOverlap guard.
 	//
@@ -40,5 +40,5 @@ const (
 	// DIFFERENT overlapping windows share no written document to contend on.
 	// Reading and writing this one document inside the transaction gives them
 	// something to collide over — see facade4bookius.CreateBooking.
-	BookingTypeLocksCollection = "bookiusBookingTypeLocks"
+	BookingTypeLocksCollection = "bookingTypeLocks"
 )

@@ -1,5 +1,5 @@
 // Package dal4bookius provides dalgo key and entry helpers for Bookius
-// top-level collections.
+// extension-owned collections.
 package dal4bookius
 
 import (
@@ -11,9 +11,9 @@ import (
 // VendorBotEntry is a vendor bot record with its Code (string key) and dalgo key.
 type VendorBotEntry = record.DataWithID[string, *models4bookius.VendorBotDbo]
 
-// NewVendorBotKey builds the top-level key bookiusVendorBots/{code}.
+// NewVendorBotKey locates global bootstrap routing metadata by Telegram code.
 func NewVendorBotKey(code string) *record.Key {
-	return record.NewKeyWithID(const4bookius.VendorBotsCollection, code)
+	return record.NewKeyWithParentAndID(VendorBotRootKey(), const4bookius.VendorBotsCollection, code)
 }
 
 // NewVendorBotEntry builds an empty vendor bot entry for the given code.
@@ -26,3 +26,7 @@ func NewVendorBotEntry(code string) (entry VendorBotEntry) {
 	entry.Record = record.NewRecordWithData(key, entry.Data)
 	return
 }
+
+// VendorBotRootKey owns the private global bot-routing registry. A bot may be
+// registered before it is linked to a business space.
+func VendorBotRootKey() *record.Key { return record.NewKeyWithID("ext", const4bookius.ExtensionID) }

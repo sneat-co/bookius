@@ -227,11 +227,11 @@ func (f *Facade) ResolveVendorBotBySpace(ctx context.Context, vendorSpaceID stri
 // The scan is index-free; filtering is done in Go. This is appropriate for
 // the expected (human-scale) number of vendor bots.
 func (f *Facade) ListEnabledVendorBots(ctx context.Context) ([]dal4bookius.VendorBotEntry, error) {
-	q := dal.From(dal.NewRootCollectionRef(const4bookius.VendorBotsCollection, "")).
+	q := dal.From(dal.NewCollectionRef(const4bookius.VendorBotsCollection, "", dal4bookius.VendorBotRootKey())).
 		NewQuery().
 		SelectIntoRecord(func() record.Record {
 			return record.NewRecordWithData(
-				record.NewIncompleteKey(const4bookius.VendorBotsCollection, reflect.String, nil),
+				record.NewIncompleteKey(const4bookius.VendorBotsCollection, reflect.String, dal4bookius.VendorBotRootKey()),
 				new(models4bookius.VendorBotDbo),
 			).SetError(nil)
 		})

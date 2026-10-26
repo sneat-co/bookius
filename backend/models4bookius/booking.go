@@ -151,7 +151,7 @@ func (s BookingSlot) Validate() error {
 // BookingDbo is the durable record for a single booking made against a
 // BookingType.
 type BookingDbo struct {
-	SpaceID       string       `json:"spaceID,omitempty" firestore:"spaceID,omitempty"`
+	SpaceID       string       `json:"spaceID" firestore:"spaceID"`
 	BookingTypeID string       `json:"bookingTypeID" firestore:"bookingTypeID"`
 	BookingPageID string       `json:"bookingPageID,omitempty" firestore:"bookingPageID,omitempty"`
 	State         BookingState `json:"state" firestore:"state"`

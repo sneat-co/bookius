@@ -20,7 +20,7 @@ func TestCreateBooking_SignedInBookerNeedsNoVisitorEmail(t *testing.T) {
 		t.Fatalf("CreateBookingType: %v", err)
 	}
 
-	b, err := f.CreateBooking(ctx, CreateBookingRequest{
+	b, err := f.CreateBooking(ctx, CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slot(time.Date(2026, 9, 7, 19, 0, 0, 0, time.UTC)),
 		UserID:        "user-ada",
@@ -42,12 +42,12 @@ func TestCreateBooking_AnonymousBookerStillNeedsAValidEmail(t *testing.T) {
 	bt, _ := f.CreateBookingType(ctx, bookingTypeRequest("table-3"))
 	when := slot(time.Date(2026, 9, 7, 19, 0, 0, 0, time.UTC))
 
-	if _, err := f.CreateBooking(ctx, CreateBookingRequest{
+	if _, err := f.CreateBooking(ctx, CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bt.ID, RequestedSlot: when, VisitorName: "Ada",
 	}); err == nil {
 		t.Error("an anonymous booking with no email was accepted")
 	}
-	if _, err := f.CreateBooking(ctx, CreateBookingRequest{
+	if _, err := f.CreateBooking(ctx, CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bt.ID, RequestedSlot: when, VisitorName: "Ada", VisitorEmail: "not-an-email",
 	}); err == nil {
 		t.Error("an anonymous booking with a malformed email was accepted")
@@ -61,7 +61,7 @@ func TestCreateBooking_SignedInBookerStillValidatesASuppliedEmail(t *testing.T) 
 	f := newBookingTestFacade(&now)
 
 	bt, _ := f.CreateBookingType(ctx, bookingTypeRequest("table-3"))
-	if _, err := f.CreateBooking(ctx, CreateBookingRequest{
+	if _, err := f.CreateBooking(ctx, CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slot(time.Date(2026, 9, 7, 19, 0, 0, 0, time.UTC)),
 		UserID:        "user-ada", VisitorName: "Ada", VisitorEmail: "nonsense",
