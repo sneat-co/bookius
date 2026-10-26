@@ -118,7 +118,7 @@ func TestCreateBookingType_SameSlugDifferentSpaceIsAllowed(t *testing.T) {
 
 // TestCreateBookingType_ClaimsSlugInSharedSlugsPackage proves the migration
 // actually landed the claim in the shared sneat-go-core slugs package's own
-// storage (namespace "bookius:bookingType:<spaceID>"), not just that the
+// storage under spaces/{space}/ext/bookius/slugNamespaces/bookingType/claims, not just that the
 // BookingTypeDbo's own Slug field got set. Before this migration there was
 // no way to observe this independently of the hash-keyed legacy collection.
 func TestCreateBookingType_ClaimsSlugInSharedSlugsPackage(t *testing.T) {
@@ -369,5 +369,30 @@ func TestGetBookingType_NotFound(t *testing.T) {
 	f := newBookingTestFacade(&now)
 	if _, err := f.GetBookingType(context.Background(), "missing"); !errors.Is(err, ErrBookingTypeNotFound) {
 		t.Fatalf("expected ErrBookingTypeNotFound, got %v", err)
+	}
+}
+
+func TestResolveBookingTypeSlugRejectsForeignTarget(t *testing.T) {
+	now := time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+	req := bookingTypeRequest("foreign")
+	req.SpaceID = "space2"
+	target, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []slugs.TargetKind{"other", bookingTypeSlugTargetKind} {
+		slug := string(kind) + "-claim"
+		err = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			_, err := slugs.Claim(ctx, tx, bookingTypeSlugNamespace("space1"), slug, target.ID, kind)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.ResolveBookingTypeIDBySlug(ctx, "space1", slug); !errors.Is(err, ErrBookingTypeNotFound) {
+			t.Fatalf("kind %s: %v", kind, err)
+		}
 	}
 }

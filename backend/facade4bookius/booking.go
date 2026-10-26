@@ -16,6 +16,7 @@ import (
 	"github.com/sneat-co/bookius/backend/const4bookius"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
+	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/slugs"
 	"github.com/strongo/logus"
 	"github.com/strongo/validation"
@@ -98,10 +99,9 @@ type BookingType struct {
 const bookingTypeSlugTargetKind slugs.TargetKind = "bookingType"
 
 // bookingTypeSlugNamespace scopes booking-type slug uniqueness to one space.
-// "bookius:bookingType:<spaceID>" is the exact namespace Decision 0001 in
-// sneat-go-core (spec/decisions/0001-slug-claims.md) records for this case.
+// The owning space and extension are explicit; no legacy namespace is parsed.
 func bookingTypeSlugNamespace(spaceID string) slugs.Namespace {
-	return slugs.Namespace("bookius:bookingType:" + spaceID)
+	return slugs.Namespace{ExtensionID: const4bookius.ExtensionID, Kind: "bookingType", SpaceID: coretypes.SpaceID(spaceID)}
 }
 
 // CreateBookingType persists a new bookable offering. The (SpaceID, Slug)
@@ -191,7 +191,7 @@ func (f *Facade) GetBookingType(ctx context.Context, id string) (BookingType, er
 }
 
 // ResolveBookingTypeIDBySlug returns the booking type a (space, slug) pair
-// names, in a single document read and no query.
+// names, checking the loaded target still belongs to the requested space.
 //
 // This is the way back from ErrBookingTypeSlugTaken. Without it, a caller that
 // claimed a slug and then lost the returned id — a crash between the claim and
@@ -217,7 +217,14 @@ func (f *Facade) ResolveBookingTypeIDBySlug(ctx context.Context, spaceID, slug s
 		}
 		return "", fmt.Errorf("resolve booking type slug: %w", err)
 	}
-	if info.Tombstoned {
+	if info.Tombstoned || info.TargetKind != bookingTypeSlugTargetKind {
+		return "", ErrBookingTypeNotFound
+	}
+	target, err := f.GetBookingType(ctx, info.TargetID)
+	if err != nil {
+		return "", err
+	}
+	if target.SpaceID != spaceID {
 		return "", ErrBookingTypeNotFound
 	}
 	return info.TargetID, nil

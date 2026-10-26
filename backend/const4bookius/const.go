@@ -22,7 +22,7 @@ const (
 	// The (spaceID, slug) uniqueness index that used to live here as a
 	// dedicated BookingTypeSlugsCollection has been migrated onto the shared
 	// github.com/sneat-co/sneat-go-core/slugs package, namespaced
-	// "bookius:bookingType:<spaceID>" — see facade4bookius.CreateBookingType.
+	// under spaces/{space}/ext/bookius/slugNamespaces/bookingType/claims.
 	BookingTypesCollection = "bookiusBookingTypes"
 	// BookingsCollection holds individual booking records.
 	BookingsCollection = "bookiusBookings"
