@@ -15,6 +15,14 @@ export const bookiusRoutes: Route[] = [
       ),
   },
   {
+    path: 'personal-booking',
+    loadComponent: () =>
+      import('./pages/public-booking/bookius-booking-setup-page.component').then(
+        (m) => m.BookiusBookingSetupPageComponent,
+      ),
+    data: { title: 'Personal booking page' },
+  },
+  {
     path: 'booking-types',
     data: { title: 'Booking types' },
     loadComponent: () =>
@@ -34,9 +42,9 @@ export const bookiusRoutes: Route[] = [
     path: 'onboarding/small-business',
     data: { title: 'Small business setup' },
     loadComponent: () =>
-      import(
-        './pages/onboarding/bookius-small-business-onboarding-page.component'
-      ).then((m) => m.BookiusSmallBusinessOnboardingPageComponent),
+      import('./pages/onboarding/bookius-small-business-onboarding-page.component').then(
+        (m) => m.BookiusSmallBusinessOnboardingPageComponent,
+      ),
   },
 ];
 

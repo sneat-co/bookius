@@ -328,6 +328,19 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		if bookingType.Data.SpaceID != req.SpaceID {
 			return ErrBookingTypeNotFound
 		}
+		if bookingType.Data.PublicHandle != "" {
+			allowed := false
+			for _, slot := range bookingType.Data.AllowedSlots {
+				if slot.Start.Equal(req.RequestedSlot.Start) && slot.End.Equal(req.RequestedSlot.End) && slot.Start.After(now) {
+					allowed = true
+					req.RequestedSlot.Timezone = bookingType.Data.Timezone
+					break
+				}
+			}
+			if !allowed {
+				return validation.NewErrBadRequestFieldValue("requestedSlot", "select a published future slot")
+			}
+		}
 		// Every read must precede every write (Firestore's rule), so both
 		// opt-in guards run here, before anything is inserted.
 		if bookingType.Data.EnforceSlotDuration {
