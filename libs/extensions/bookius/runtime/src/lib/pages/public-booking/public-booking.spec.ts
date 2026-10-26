@@ -21,7 +21,11 @@ const page = {
 describe('public booking', () => {
   it('reads and books anonymously while owner calls use authentication', () => {
     const api = {
-      postAsAnonymous: vi.fn(() => of(page)),
+      postAsAnonymous: vi.fn((endpoint: string, body: unknown) => {
+        void endpoint;
+        void body;
+        return of(page);
+      }),
       post: vi.fn(() => of({})),
     };
     const injector = Injector.create({
