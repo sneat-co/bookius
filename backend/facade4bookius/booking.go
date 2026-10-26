@@ -16,6 +16,7 @@ import (
 	"github.com/sneat-co/bookius/backend/const4bookius"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
+	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/slugs"
 	"github.com/strongo/logus"
 	"github.com/strongo/validation"
@@ -57,8 +58,8 @@ type CreateBookingTypeRequest struct {
 }
 
 func (r CreateBookingTypeRequest) validate() error {
-	if strings.TrimSpace(r.SpaceID) == "" {
-		return validation.NewErrRequestIsMissingRequiredField("spaceID")
+	if err := ValidateBookingSpaceID(r.SpaceID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(r.Title) == "" {
 		return validation.NewErrRequestIsMissingRequiredField("title")
@@ -98,10 +99,9 @@ type BookingType struct {
 const bookingTypeSlugTargetKind slugs.TargetKind = "bookingType"
 
 // bookingTypeSlugNamespace scopes booking-type slug uniqueness to one space.
-// "bookius:bookingType:<spaceID>" is the exact namespace Decision 0001 in
-// sneat-go-core (spec/decisions/0001-slug-claims.md) records for this case.
+// The owning space and extension are explicit; no legacy namespace is parsed.
 func bookingTypeSlugNamespace(spaceID string) slugs.Namespace {
-	return slugs.Namespace("bookius:bookingType:" + spaceID)
+	return slugs.Namespace{ExtensionID: const4bookius.ExtensionID, Kind: "bookingType", SpaceID: coretypes.SpaceID(spaceID)}
 }
 
 // CreateBookingType persists a new bookable offering. The (SpaceID, Slug)
@@ -147,7 +147,7 @@ func (f *Facade) CreateBookingType(ctx context.Context, req CreateBookingTypeReq
 				return fmt.Errorf("claim booking type slug: %w", err)
 			}
 		}
-		entry := dal4bookius.NewBookingTypeEntry(id)
+		entry := dal4bookius.NewBookingTypeEntry(req.SpaceID, id)
 		entry.Data.SpaceID = req.SpaceID
 		entry.Data.Title = req.Title
 		// claimedSlug is the normalised form slugs.Claim actually claimed
@@ -178,20 +178,26 @@ func (f *Facade) CreateBookingType(ctx context.Context, req CreateBookingTypeReq
 	return result, err
 }
 
-// GetBookingType loads a booking type by ID.
-func (f *Facade) GetBookingType(ctx context.Context, id string) (BookingType, error) {
-	entry := dal4bookius.NewBookingTypeEntry(id)
+// GetBookingType loads a booking type within its owning space.
+func (f *Facade) GetBookingType(ctx context.Context, spaceID, id string) (BookingType, error) {
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return BookingType{}, err
+	}
+	entry := dal4bookius.NewBookingTypeEntry(spaceID, id)
 	if err := f.db.Get(ctx, entry.Record); err != nil {
 		if record.IsNotFound(err) {
 			return BookingType{}, ErrBookingTypeNotFound
 		}
 		return BookingType{}, err
 	}
+	if entry.Data.SpaceID != spaceID {
+		return BookingType{}, ErrBookingTypeNotFound
+	}
 	return BookingType{ID: id, BookingTypeDbo: *entry.Data}, nil
 }
 
 // ResolveBookingTypeIDBySlug returns the booking type a (space, slug) pair
-// names, in a single document read and no query.
+// names, checking the loaded target still belongs to the requested space.
 //
 // This is the way back from ErrBookingTypeSlugTaken. Without it, a caller that
 // claimed a slug and then lost the returned id — a crash between the claim and
@@ -204,8 +210,8 @@ func (f *Facade) GetBookingType(ctx context.Context, id string) (BookingType, er
 // slug no longer names a live booking type, and a caller that treated a
 // tombstone as provisioned would attach bookings to a type nothing points at.
 func (f *Facade) ResolveBookingTypeIDBySlug(ctx context.Context, spaceID, slug string) (string, error) {
-	if strings.TrimSpace(spaceID) == "" {
-		return "", validation.NewErrRequestIsMissingRequiredField("spaceID")
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return "", err
 	}
 	if strings.TrimSpace(slug) == "" {
 		return "", validation.NewErrRequestIsMissingRequiredField("slug")
@@ -217,7 +223,14 @@ func (f *Facade) ResolveBookingTypeIDBySlug(ctx context.Context, spaceID, slug s
 		}
 		return "", fmt.Errorf("resolve booking type slug: %w", err)
 	}
-	if info.Tombstoned {
+	if info.Tombstoned || info.TargetKind != bookingTypeSlugTargetKind {
+		return "", ErrBookingTypeNotFound
+	}
+	target, err := f.GetBookingType(ctx, spaceID, info.TargetID)
+	if err != nil {
+		return "", err
+	}
+	if target.SpaceID != spaceID {
 		return "", ErrBookingTypeNotFound
 	}
 	return info.TargetID, nil
@@ -243,6 +256,9 @@ type CreateBookingRequest struct {
 }
 
 func (r CreateBookingRequest) validate() error {
+	if err := ValidateBookingSpaceID(r.SpaceID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(r.BookingTypeID) == "" {
 		return validation.NewErrRequestIsMissingRequiredField("bookingTypeID")
 	}
@@ -294,6 +310,7 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 	}
 	now := f.now()
 	id := f.newID()
+	spaceID := req.SpaceID
 	targetKey := bookingSlotTargetKey(req.BookingTypeID, req.RequestedSlot)
 	var result Booking
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
@@ -301,12 +318,15 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		// more than once, and a lock write left over from an aborted attempt
 		// would be applied twice.
 		var locks []lockWrite
-		bookingType := dal4bookius.NewBookingTypeEntry(req.BookingTypeID)
+		bookingType := dal4bookius.NewBookingTypeEntry(req.SpaceID, req.BookingTypeID)
 		if err := tx.Get(ctx, bookingType.Record); err != nil {
 			if record.IsNotFound(err) {
 				return ErrBookingTypeNotFound
 			}
 			return fmt.Errorf("get booking type: %w", err)
+		}
+		if bookingType.Data.SpaceID != req.SpaceID {
+			return ErrBookingTypeNotFound
 		}
 		// Every read must precede every write (Firestore's rule), so both
 		// opt-in guards run here, before anything is inserted.
@@ -321,7 +341,7 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 			// Read the contention document BEFORE the overlap scan, so this
 			// transaction's read set includes it. See takeBookingTypeLock for
 			// why the scan alone cannot protect anything.
-			lock := dal4bookius.NewBookingTypeLockEntry(req.BookingTypeID)
+			lock := dal4bookius.NewBookingTypeLockEntry(req.SpaceID, req.BookingTypeID)
 			newLock := false
 			if err := tx.Get(ctx, lock.Record); err != nil {
 				if !record.IsNotFound(err) {
@@ -332,7 +352,7 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 			}
 			locks = append(locks, lockWrite{entry: lock, isNew: newLock})
 
-			clash, err := f.overlappingBooking(ctx, tx, req.BookingTypeID, req.RequestedSlot)
+			clash, err := f.overlappingBooking(ctx, tx, req.SpaceID, req.BookingTypeID, req.RequestedSlot)
 			if err != nil {
 				return err
 			}
@@ -341,7 +361,7 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 			}
 		}
 
-		target := dal4bookius.NewBookingSlotTargetEntry(targetKey)
+		target := dal4bookius.NewBookingSlotTargetEntry(spaceID, targetKey)
 		newTarget := false
 		if err := tx.Get(ctx, target.Record); err != nil {
 			if !record.IsNotFound(err) {
@@ -358,11 +378,8 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		if len(target.Data.OccupiedBookings) >= target.Data.Capacity {
 			return ErrBookingSlotFull
 		}
-		spaceID := req.SpaceID
-		if spaceID == "" {
-			spaceID = bookingType.Data.SpaceID
-		}
-		entry := dal4bookius.NewBookingEntry(id)
+
+		entry := dal4bookius.NewBookingEntry(spaceID, id)
 		entry.Data.SpaceID = spaceID
 		entry.Data.BookingTypeID = req.BookingTypeID
 		entry.Data.BookingPageID = req.BookingPageID
@@ -401,14 +418,20 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 	return result, err
 }
 
-// GetBooking loads a booking by ID.
-func (f *Facade) GetBooking(ctx context.Context, id string) (Booking, error) {
-	entry := dal4bookius.NewBookingEntry(id)
+// GetBooking loads a booking within its owning space.
+func (f *Facade) GetBooking(ctx context.Context, spaceID, id string) (Booking, error) {
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return Booking{}, err
+	}
+	entry := dal4bookius.NewBookingEntry(spaceID, id)
 	if err := f.db.Get(ctx, entry.Record); err != nil {
 		if record.IsNotFound(err) {
 			return Booking{}, ErrBookingNotFound
 		}
 		return Booking{}, err
+	}
+	if entry.Data.SpaceID != spaceID {
+		return Booking{}, ErrBookingNotFound
 	}
 	return Booking{ID: id, BookingDbo: *entry.Data}, nil
 }
@@ -434,7 +457,10 @@ const timeKeyLayout = "2006-01-02T15:04:05.000000000Z"
 // Idempotent. Cancelling an already-cancelled booking is a no-op — it must not
 // release the slot a second time, because by then another booking may
 // legitimately hold it and a blind release would evict them.
-func (f *Facade) CancelBooking(ctx context.Context, id string) error {
+func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return validation.NewErrRequestIsMissingRequiredField("id")
 	}
@@ -442,19 +468,22 @@ func (f *Facade) CancelBooking(ctx context.Context, id string) error {
 	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		// Firestore requires every read in a transaction to precede every
 		// write, so both records are loaded before anything is written.
-		entry := dal4bookius.NewBookingEntry(id)
+		entry := dal4bookius.NewBookingEntry(spaceID, id)
 		if err := tx.Get(ctx, entry.Record); err != nil {
 			if record.IsNotFound(err) {
 				return ErrBookingNotFound
 			}
 			return fmt.Errorf("get booking: %w", err)
 		}
+		if entry.Data.SpaceID != spaceID {
+			return ErrBookingNotFound
+		}
 		if entry.Data.State == models4bookius.BookingStateCancelled {
 			return nil
 		}
 
 		targetKey := bookingSlotTargetKey(entry.Data.BookingTypeID, entry.Data.RequestedSlot)
-		target := dal4bookius.NewBookingSlotTargetEntry(targetKey)
+		target := dal4bookius.NewBookingSlotTargetEntry(spaceID, targetKey)
 		releaseSlot := true
 		if err := tx.Get(ctx, target.Record); err != nil {
 			if !record.IsNotFound(err) {
@@ -505,11 +534,14 @@ func (f *Facade) CancelBooking(ctx context.Context, id string) error {
 // Cancelled bookings are excluded: this answers "my reservations", and a
 // cancelled booking is not one. An empty userID matches nothing — it must
 // never collect the anonymous visitor bookings that carry no user at all.
-func (f *Facade) ListBookingsByUser(ctx context.Context, userID string) ([]Booking, error) {
+func (f *Facade) ListBookingsByUser(ctx context.Context, spaceID, userID string) ([]Booking, error) {
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(userID) == "" {
 		return nil, nil
 	}
-	return f.listBookings(ctx, func(b *models4bookius.BookingDbo) bool {
+	return f.listBookings(ctx, spaceID, func(b *models4bookius.BookingDbo) bool {
 		return b.UserID == userID
 	})
 }
@@ -520,11 +552,14 @@ func (f *Facade) ListBookingsByUser(ctx context.Context, userID string) ([]Booki
 // "what is already booked on this table today".
 //
 // Cancelled bookings are excluded because they no longer occupy the resource.
-func (f *Facade) ListBookingsForSlotRange(ctx context.Context, bookingTypeID string, from, to time.Time) ([]Booking, error) {
+func (f *Facade) ListBookingsForSlotRange(ctx context.Context, spaceID, bookingTypeID string, from, to time.Time) ([]Booking, error) {
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(bookingTypeID) == "" {
 		return nil, validation.NewErrRequestIsMissingRequiredField("bookingTypeID")
 	}
-	return f.listBookings(ctx, func(b *models4bookius.BookingDbo) bool {
+	return f.listBookings(ctx, spaceID, func(b *models4bookius.BookingDbo) bool {
 		if b.BookingTypeID != bookingTypeID {
 			return false
 		}
@@ -542,8 +577,11 @@ func (f *Facade) ListBookingsForSlotRange(ctx context.Context, bookingTypeID str
 // scan answers all of them. An empty or nil set matches nothing rather than
 // everything — "no resources" must never silently mean "every resource".
 func (f *Facade) ListBookingsForSlotRangeByTypes(
-	ctx context.Context, bookingTypeIDs []string, from, to time.Time,
+	ctx context.Context, spaceID string, bookingTypeIDs []string, from, to time.Time,
 ) ([]Booking, error) {
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return nil, err
+	}
 	if len(bookingTypeIDs) == 0 {
 		return nil, nil
 	}
@@ -556,7 +594,7 @@ func (f *Facade) ListBookingsForSlotRangeByTypes(
 	if len(wanted) == 0 {
 		return nil, nil
 	}
-	return f.listBookings(ctx, func(b *models4bookius.BookingDbo) bool {
+	return f.listBookings(ctx, spaceID, func(b *models4bookius.BookingDbo) bool {
 		if !wanted[b.BookingTypeID] {
 			return false
 		}
@@ -572,8 +610,8 @@ func (f *Facade) ListBookingsForSlotRangeByTypes(
 // ListEnabledVendorBots: it needs no composite Firestore index deployed ahead
 // of it, which the fleet does not reliably do. That trade is fine at venue
 // scale and should be revisited with a real index if the collection grows.
-func (f *Facade) listBookings(ctx context.Context, keep func(*models4bookius.BookingDbo) bool) ([]Booking, error) {
-	return listBookingsWith(ctx, f.db, keep)
+func (f *Facade) listBookings(ctx context.Context, spaceID string, keep func(*models4bookius.BookingDbo) bool) ([]Booking, error) {
+	return listBookingsWith(ctx, f.db, spaceID, keep)
 }
 
 // lockWrite is a contention document this attempt has read and must bump.
@@ -611,9 +649,9 @@ type lockWrite struct {
 // ErrBookingSlotFull.
 //
 // Note this is deliberately NOT an attempt to make the scan transactional. The
-// scan is an unfiltered full-collection read; enrolling it in a transaction
-// would put every booking in the database into one read set and make the whole
-// fleet contend on a single hot path.
+// scan is an unfiltered space-local collection read; enrolling it in a transaction
+// would put every booking in that space into one read set and make the whole
+// space contend on a single hot path.
 func writeBookingTypeLocks(ctx context.Context, tx dal.ReadwriteTransaction, locks []lockWrite, now time.Time) error {
 	for _, l := range locks {
 		l.entry.Data.Seq++
@@ -648,9 +686,9 @@ func writeBookingTypeLocks(ctx context.Context, tx dal.ReadwriteTransaction, loc
 // fleet can reliably deploy the composite index it needs; that is a known gap
 // today, which is why it is not done here.
 func (f *Facade) overlappingBooking(
-	ctx context.Context, tx dal.ReadwriteTransaction, bookingTypeID string, slot models4bookius.BookingSlot,
+	ctx context.Context, tx dal.ReadwriteTransaction, spaceID, bookingTypeID string, slot models4bookius.BookingSlot,
 ) (bool, error) {
-	clashes, err := listBookingsWith(ctx, tx, func(b *models4bookius.BookingDbo) bool {
+	clashes, err := listBookingsWith(ctx, tx, spaceID, func(b *models4bookius.BookingDbo) bool {
 		if b.BookingTypeID != bookingTypeID {
 			return false
 		}
@@ -665,13 +703,16 @@ func (f *Facade) overlappingBooking(
 }
 
 func listBookingsWith(
-	ctx context.Context, executor dal.QueryExecutor, keep func(*models4bookius.BookingDbo) bool,
+	ctx context.Context, executor dal.QueryExecutor, spaceID string, keep func(*models4bookius.BookingDbo) bool,
 ) ([]Booking, error) {
-	q := dal.From(dal.NewRootCollectionRef(const4bookius.BookingsCollection, "")).
+	if err := ValidateBookingSpaceID(spaceID); err != nil {
+		return nil, err
+	}
+	q := dal.From(dal.NewCollectionRef(const4bookius.BookingsCollection, "", dal4bookius.BookingRootKey(spaceID))).
 		NewQuery().
 		SelectIntoRecord(func() record.Record {
 			return record.NewRecordWithData(
-				record.NewIncompleteKey(const4bookius.BookingsCollection, reflect.String, nil),
+				record.NewIncompleteKey(const4bookius.BookingsCollection, reflect.String, dal4bookius.BookingRootKey(spaceID)),
 				new(models4bookius.BookingDbo),
 			).SetError(nil)
 		})
@@ -682,6 +723,9 @@ func listBookingsWith(
 	var out []Booking
 	for _, rec := range records {
 		dbo, _ := rec.Data().(*models4bookius.BookingDbo)
+		if dbo != nil && dbo.SpaceID != spaceID {
+			return nil, fmt.Errorf("booking owner does not match collection scope")
+		}
 		if dbo == nil || dbo.State == models4bookius.BookingStateCancelled || !keep(dbo) {
 			continue
 		}
@@ -692,4 +736,15 @@ func listBookingsWith(
 		return out[i].RequestedSlot.Start.Before(out[j].RequestedSlot.Start)
 	})
 	return out, nil
+}
+
+// ValidateBookingSpaceID rejects malformed ownership selectors before any storage access.
+func ValidateBookingSpaceID(spaceID string) error {
+	if strings.TrimSpace(spaceID) == "" {
+		return validation.NewErrRequestIsMissingRequiredField("spaceID")
+	}
+	if err := dal4bookius.ValidateBookingSpaceID(spaceID); err != nil {
+		return validation.NewErrBadRequestFieldValue("spaceID", err.Error())
+	}
+	return nil
 }

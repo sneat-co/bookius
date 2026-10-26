@@ -29,7 +29,7 @@
     "@sneat/data": "0.27.8",
     "@sneat/datagrid": "0.27.8",
     "@sneat/dto": "0.27.8",
-    "@sneat/extension-bookius-contract": "0.4.3",
+    "@sneat/extension-bookius-contract": "0.5.0",
     "@sneat/extension-calendarius-contract": "0.27.4",
     "@sneat/extension-contactus-contract": "0.12.8",
     "@sneat/grid": "0.27.8",

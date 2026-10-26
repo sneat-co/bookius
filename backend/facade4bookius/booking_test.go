@@ -39,7 +39,7 @@ func slot(start time.Time) models4bookius.BookingSlot {
 }
 
 func bookingRequest(bookingTypeID, visitor string, start time.Time) CreateBookingRequest {
-	return CreateBookingRequest{
+	return CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bookingTypeID,
 		RequestedSlot: slot(start),
 		VisitorName:   visitor,
@@ -66,7 +66,7 @@ func TestCreateBookingType_HappyPath(t *testing.T) {
 	if bt.CreatedAt != now || bt.UpdatedAt != now {
 		t.Fatal("expected timestamps to be set from the clock")
 	}
-	loaded, err := f.GetBookingType(context.Background(), bt.ID)
+	loaded, err := f.GetBookingType(context.Background(), "space-1", bt.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestCreateBookingType_SameSlugDifferentSpaceIsAllowed(t *testing.T) {
 
 // TestCreateBookingType_ClaimsSlugInSharedSlugsPackage proves the migration
 // actually landed the claim in the shared sneat-go-core slugs package's own
-// storage (namespace "bookius:bookingType:<spaceID>"), not just that the
+// storage under spaces/{space}/ext/bookius/slugNamespaces/bookingType/claims, not just that the
 // BookingTypeDbo's own Slug field got set. Before this migration there was
 // no way to observe this independently of the hash-keyed legacy collection.
 func TestCreateBookingType_ClaimsSlugInSharedSlugsPackage(t *testing.T) {
@@ -173,7 +173,7 @@ func TestCreateBookingType_SlugClaimRollsBackWithTheBookingTypeOnTxFailure(t *te
 	// claimed for it) makes CreateBookingType's own tx.Insert of the type
 	// record collide, once slugs.Claim has already succeeded for "table-4".
 	if err := db.RunReadwriteTransaction(context.Background(), func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry := dal4bookius.NewBookingTypeEntry("id-1")
+		entry := dal4bookius.NewBookingTypeEntry("space-1", "id-1")
 		entry.Data.SpaceID = "space-1"
 		entry.Data.Title = "Pre-existing"
 		entry.Data.Slug = "pre-existing"
@@ -219,9 +219,9 @@ func TestCreateBooking_HappyPath(t *testing.T) {
 		t.Fatalf("expected confirmed state, got %s", b.State)
 	}
 	if b.SpaceID != "space-1" {
-		t.Fatalf("expected booking to inherit spaceID from its type, got %s", b.SpaceID)
+		t.Fatalf("expected booking to preserve its requested owning space, got %s", b.SpaceID)
 	}
-	loaded, err := f.GetBooking(context.Background(), b.ID)
+	loaded, err := f.GetBooking(context.Background(), "space-1", b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,11 +248,12 @@ func TestCreateBooking_RejectsMissingFields(t *testing.T) {
 	}
 	cases := []CreateBookingRequest{
 		{},
-		{BookingTypeID: bt.ID},
-		{BookingTypeID: bt.ID, RequestedSlot: slot(now)},
-		{BookingTypeID: bt.ID, RequestedSlot: slot(now), VisitorName: "alice"},
-		{BookingTypeID: bt.ID, RequestedSlot: slot(now), VisitorName: "alice", VisitorEmail: "not-an-email"},
-		{BookingTypeID: bt.ID, RequestedSlot: models4bookius.BookingSlot{Start: now, End: now}, VisitorName: "alice", VisitorEmail: "a@b.com"},
+		{SpaceID: "space-1"},
+		{SpaceID: "space-1", BookingTypeID: bt.ID},
+		{SpaceID: "space-1", BookingTypeID: bt.ID, RequestedSlot: slot(now)},
+		{SpaceID: "space-1", BookingTypeID: bt.ID, RequestedSlot: slot(now), VisitorName: "alice"},
+		{SpaceID: "space-1", BookingTypeID: bt.ID, RequestedSlot: slot(now), VisitorName: "alice", VisitorEmail: "not-an-email"},
+		{SpaceID: "space-1", BookingTypeID: bt.ID, RequestedSlot: models4bookius.BookingSlot{Start: now, End: now}, VisitorName: "alice", VisitorEmail: "a@b.com"},
 	}
 	for i, req := range cases {
 		if _, err := f.CreateBooking(context.Background(), req); err == nil {
@@ -359,7 +360,7 @@ func TestCreateBooking_CapacityAboveOneAllowsMultipleBookingsThenRefuses(t *test
 func TestGetBooking_NotFound(t *testing.T) {
 	now := time.Now()
 	f := newBookingTestFacade(&now)
-	if _, err := f.GetBooking(context.Background(), "missing"); !errors.Is(err, ErrBookingNotFound) {
+	if _, err := f.GetBooking(context.Background(), "space-1", "missing"); !errors.Is(err, ErrBookingNotFound) {
 		t.Fatalf("expected ErrBookingNotFound, got %v", err)
 	}
 }
@@ -367,7 +368,32 @@ func TestGetBooking_NotFound(t *testing.T) {
 func TestGetBookingType_NotFound(t *testing.T) {
 	now := time.Now()
 	f := newBookingTestFacade(&now)
-	if _, err := f.GetBookingType(context.Background(), "missing"); !errors.Is(err, ErrBookingTypeNotFound) {
+	if _, err := f.GetBookingType(context.Background(), "space-1", "missing"); !errors.Is(err, ErrBookingTypeNotFound) {
 		t.Fatalf("expected ErrBookingTypeNotFound, got %v", err)
+	}
+}
+
+func TestResolveBookingTypeSlugRejectsForeignTarget(t *testing.T) {
+	now := time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+	req := bookingTypeRequest("foreign")
+	req.SpaceID = "space2"
+	target, err := f.CreateBookingType(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []slugs.TargetKind{"other", bookingTypeSlugTargetKind} {
+		slug := string(kind) + "-claim"
+		err = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			_, err := slugs.Claim(ctx, tx, bookingTypeSlugNamespace("space1"), slug, target.ID, kind)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.ResolveBookingTypeIDBySlug(ctx, "space1", slug); !errors.Is(err, ErrBookingTypeNotFound) {
+			t.Fatalf("kind %s: %v", kind, err)
+		}
 	}
 }

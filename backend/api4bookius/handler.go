@@ -159,8 +159,8 @@ func (h Handler) createBookingType(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid booking type request")
 		return
 	}
-	if strings.TrimSpace(body.SpaceID) == "" {
-		writeError(w, http.StatusBadRequest, "spaceID is required")
+	if err := facade4bookius.ValidateBookingSpaceID(body.SpaceID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if h.membership == nil {
@@ -215,7 +215,7 @@ type slotBody struct {
 }
 
 type createBookingRequestBody struct {
-	SpaceID       string   `json:"spaceID,omitempty"`
+	SpaceID       string   `json:"spaceID"`
 	BookingTypeID string   `json:"bookingTypeID"`
 	BookingPageID string   `json:"bookingPageID,omitempty"`
 	RequestedSlot slotBody `json:"requestedSlot"`
@@ -232,7 +232,7 @@ type createBookingRequestBody struct {
 
 type bookingView struct {
 	ID            string   `json:"id"`
-	SpaceID       string   `json:"spaceID,omitempty"`
+	SpaceID       string   `json:"spaceID"`
 	BookingTypeID string   `json:"bookingTypeID"`
 	BookingPageID string   `json:"bookingPageID,omitempty"`
 	State         string   `json:"state"`
@@ -257,6 +257,10 @@ func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 	var body createBookingRequestBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid booking request")
+		return
+	}
+	if err := facade4bookius.ValidateBookingSpaceID(body.SpaceID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	slot, err := parseSlot(body.RequestedSlot)

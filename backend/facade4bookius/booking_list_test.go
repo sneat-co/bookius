@@ -8,7 +8,7 @@ import (
 
 func bookAt(t *testing.T, f *Facade, btID, name, userID string, start time.Time) Booking {
 	t.Helper()
-	b, err := f.CreateBooking(context.Background(), CreateBookingRequest{
+	b, err := f.CreateBooking(context.Background(), CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: btID,
 		RequestedSlot: slot(start),
 		VisitorName:   name,
@@ -31,7 +31,7 @@ func TestCreateBooking_PersistsTheOptionalUserID(t *testing.T) {
 	bt, _ := f.CreateBookingType(ctx, bookingTypeRequest("table-3"))
 	b := bookAt(t, f, bt.ID, "ada", "user-ada", time.Date(2026, 9, 7, 19, 0, 0, 0, time.UTC))
 
-	got, err := f.GetBooking(ctx, b.ID)
+	got, err := f.GetBooking(ctx, "space-1", b.ID)
 	if err != nil {
 		t.Fatalf("GetBooking: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestCreateBooking_UserIDRemainsOptional(t *testing.T) {
 	f := newBookingTestFacade(&now)
 
 	bt, _ := f.CreateBookingType(ctx, bookingTypeRequest("table-3"))
-	if _, err := f.CreateBooking(ctx, CreateBookingRequest{
+	if _, err := f.CreateBooking(ctx, CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slot(time.Date(2026, 9, 7, 19, 0, 0, 0, time.UTC)),
 		VisitorName:   "Ada",
@@ -70,7 +70,7 @@ func TestListBookingsByUser_ReturnsOnlyThatUsersBookings(t *testing.T) {
 	bookAt(t, f, t4.ID, "ada2", "user-ada", time.Date(2026, 9, 8, 19, 0, 0, 0, time.UTC))
 	bookAt(t, f, t4.ID, "grace", "user-grace", time.Date(2026, 9, 9, 19, 0, 0, 0, time.UTC))
 
-	got, err := f.ListBookingsByUser(ctx, "user-ada")
+	got, err := f.ListBookingsByUser(ctx, "space-1", "user-ada")
 	if err != nil {
 		t.Fatalf("ListBookingsByUser: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestListBookingsByUser_ExcludesCancelledAndNeverMatchesEmpty(t *testing.T) 
 	keep := bookAt(t, f, bt.ID, "ada", "user-ada", time.Date(2026, 9, 7, 19, 0, 0, 0, time.UTC))
 	drop := bookAt(t, f, bt.ID, "ada2", "user-ada", time.Date(2026, 9, 8, 19, 0, 0, 0, time.UTC))
 	// An anonymous booking with no UserID at all.
-	if _, err := f.CreateBooking(ctx, CreateBookingRequest{
+	if _, err := f.CreateBooking(ctx, CreateBookingRequest{SpaceID: "space-1",
 		BookingTypeID: bt.ID,
 		RequestedSlot: slot(time.Date(2026, 9, 9, 19, 0, 0, 0, time.UTC)),
 		VisitorName:   "Anon", VisitorEmail: "anon@example.com",
@@ -108,11 +108,11 @@ func TestListBookingsByUser_ExcludesCancelledAndNeverMatchesEmpty(t *testing.T) 
 		t.Fatalf("anonymous CreateBooking: %v", err)
 	}
 
-	if err := f.CancelBooking(ctx, drop.ID); err != nil {
+	if err := f.CancelBooking(ctx, "space-1", drop.ID); err != nil {
 		t.Fatalf("CancelBooking: %v", err)
 	}
 
-	got, err := f.ListBookingsByUser(ctx, "user-ada")
+	got, err := f.ListBookingsByUser(ctx, "space-1", "user-ada")
 	if err != nil {
 		t.Fatalf("ListBookingsByUser: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestListBookingsByUser_ExcludesCancelledAndNeverMatchesEmpty(t *testing.T) 
 		t.Errorf("got %+v, want only the live booking %s", got, keep.ID)
 	}
 
-	empty, err := f.ListBookingsByUser(ctx, "")
+	empty, err := f.ListBookingsByUser(ctx, "space-1", "")
 	if err != nil {
 		t.Fatalf("ListBookingsByUser(\"\"): %v", err)
 	}
@@ -144,13 +144,13 @@ func TestListBookingsForSlotRange_ReturnsLiveBookingsInWindow(t *testing.T) {
 	bookAt(t, f, bt.ID, "hopper", "user-hopper", time.Date(2026, 9, 20, 19, 0, 0, 0, time.UTC)) // outside
 	bookAt(t, f, other.ID, "other", "user-other", time.Date(2026, 9, 7, 19, 0, 0, 0, time.UTC)) // other table
 
-	if err := f.CancelBooking(ctx, cancelled.ID); err != nil {
+	if err := f.CancelBooking(ctx, "space-1", cancelled.ID); err != nil {
 		t.Fatalf("CancelBooking: %v", err)
 	}
 
 	from := time.Date(2026, 9, 7, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 9, 8, 0, 0, 0, 0, time.UTC)
-	got, err := f.ListBookingsForSlotRange(ctx, bt.ID, from, to)
+	got, err := f.ListBookingsForSlotRange(ctx, "space-1", bt.ID, from, to)
 	if err != nil {
 		t.Fatalf("ListBookingsForSlotRange: %v", err)
 	}
