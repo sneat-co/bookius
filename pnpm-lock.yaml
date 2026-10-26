@@ -122,8 +122,8 @@ importers:
         specifier: 0.27.8
         version: 0.27.8(@angular/common@22.1.4(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))
       '@sneat/extension-bookius-contract':
-        specifier: 0.4.3
-        version: 0.4.3(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(@sneat/dto@0.27.8(@angular/common@22.1.4(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2)))(rxjs@7.8.2)
+        specifier: 0.5.0
+        version: 0.5.0(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(@sneat/dto@0.27.8(@angular/common@22.1.4(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2)))(rxjs@7.8.2)
       '@sneat/extension-calendarius-contract':
         specifier: 0.27.4
         version: 0.27.4(@angular/common@22.1.4(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))
@@ -4528,8 +4528,8 @@ packages:
       '@angular/common': 22.1.4
       '@angular/core': 22.1.4
 
-  '@sneat/extension-bookius-contract@0.4.3':
-    resolution: {integrity: sha512-Oooadkkn9z22iwI/OBvWtKph27TCkTsKY5Ob+7S4O2b920Oun0BWYlor1vyAvyvyJQx98ctLspJwTqq+J/Gnqg==}
+  '@sneat/extension-bookius-contract@0.5.0':
+    resolution: {integrity: sha512-3e4T4TvkYgnnPgUB/jbjoW/K0X2tciFpRzI6KaRbmx/ST4jWHlda7R+3p3egGmTdvVitBT0Uvp9cv4flbRlayg==}
     peerDependencies:
       '@angular/core': 22.1.4
       '@sneat/dto': 0.27.8
@@ -14358,7 +14358,7 @@ snapshots:
       '@angular/core': 22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2)
       tslib: 2.8.1
 
-  '@sneat/extension-bookius-contract@0.4.3(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(@sneat/dto@0.27.8(@angular/common@22.1.4(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2)))(rxjs@7.8.2)':
+  '@sneat/extension-bookius-contract@0.5.0(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(@sneat/dto@0.27.8(@angular/common@22.1.4(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2)))(rxjs@7.8.2)':
     dependencies:
       '@angular/core': 22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2)
       '@sneat/dto': 0.27.8(@angular/common@22.1.4(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.1.4(@angular/compiler@22.1.4)(rxjs@7.8.2))
