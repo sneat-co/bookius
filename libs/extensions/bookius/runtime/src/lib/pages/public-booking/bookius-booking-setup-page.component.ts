@@ -1,3 +1,4 @@
+import { GoogleCalendarSettingsComponent } from './google-calendar-settings.component';
 import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -20,6 +21,7 @@ import {
 @Component({
   selector: 'bookius-booking-setup-page',
   imports: [
+    GoogleCalendarSettingsComponent,
     DatePipe,
     FormsModule,
     RouterLink,
@@ -115,7 +117,8 @@ import {
           </ion-list>
           <p>
             Publishing replaces available slots. An empty list closes
-            availability; existing bookings remain confirmed.
+            availability; existing bookings remain confirmed. Expired times are
+            omitted when publishing.
           </p>
           <ion-button
             type="submit"
@@ -137,7 +140,8 @@ import {
             meeting details.
           </p>
         }
-        <h2>Confirmed bookings</h2>
+        <bookius-google-calendar-settings [handle]="publishedHandle()" />
+        <h2>Bookings</h2>
         @if (bookingsLoaded() && !bookings().length) {
           <p>No confirmed bookings.</p>
         }
@@ -149,6 +153,7 @@ import {
                   {{ booking.requestedSlot.start | date: 'medium' }} ·
                   {{ booking.visitorName }}
                 </h3>
+                <p>Status: {{ booking.state }}</p>
                 <p>{{ booking.visitorEmail }}</p>
                 <p>{{ booking.subject }}</p>
                 <p>{{ booking.message }}</p>
@@ -167,14 +172,14 @@ export class BookiusBookingSetupPageComponent {
     this.route.snapshot.pathFromRoot
       .map((r) => r.paramMap.get('spaceID'))
       .find(Boolean) || '';
-  handle = '';
+  handle = this.route.snapshot.queryParamMap.get('handle') || '';
   displayName = '';
   durationMinutes = 30;
   newStart = '';
   readonly slots = signal<PublicSlot[]>([]);
   readonly error = signal('');
   readonly busy = signal(false);
-  readonly publishedHandle = signal('');
+  readonly publishedHandle = signal(this.handle);
   readonly bookings = signal<OwnerBooking[]>([]);
   readonly bookingsLoaded = signal(false);
   shareUrl() {
@@ -228,7 +233,7 @@ export class BookiusBookingSetupPageComponent {
       next: (bookings) => {
         this.bookings.set(bookings);
         this.bookingsLoaded.set(true);
-        this.api.get(this.handle).subscribe({
+        this.api.ownerPage(this.handle).subscribe({
           next: (page) => {
             this.displayName = page.displayName;
             this.durationMinutes = page.durationMinutes;
@@ -261,7 +266,9 @@ export class BookiusBookingSetupPageComponent {
         displayName: this.displayName,
         durationMinutes: Number(this.durationMinutes),
         timezone: this.timezone,
-        slots: this.slots(),
+        slots: this.slots().filter(
+          (slot) => Date.parse(slot.start) > Date.now(),
+        ),
       })
       .subscribe({
         next: (result) => {

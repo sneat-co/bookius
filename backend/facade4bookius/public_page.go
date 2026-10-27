@@ -6,6 +6,7 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
+	"github.com/sneat-co/bookius/backend/googlecalendar"
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	"github.com/strongo/validation"
 	"regexp"
@@ -152,8 +153,26 @@ func (f *Facade) GetPublicPage(ctx context.Context, handle string, requestedDura
 	if err != nil {
 		return PublicPage{}, err
 	}
-	for _, slot := range publicSlots(typ.BookingTypeDbo, duration) {
-		if !slot.Start.After(f.now()) {
+	allSlots := publicSlots(typ.BookingTypeDbo, duration)
+	slots := make([]models4bookius.BookingSlot, 0, len(allSlots))
+	for _, slot := range allSlots {
+		if slot.Start.After(f.now()) {
+			slots = append(slots, slot)
+		}
+	}
+	var busy []googlecalendar.Interval
+	if len(slots) > 0 && typ.OwnerUserID != "" {
+		c, e := f.loadConnection(ctx, typ.SpaceID, typ.OwnerUserID)
+		if e != nil {
+			return PublicPage{}, e
+		}
+		busy, e = f.calendarBusy(ctx, typ, c, slots[0].Start, slots[len(slots)-1].End)
+		if e != nil {
+			return PublicPage{}, e
+		}
+	}
+	for _, slot := range slots {
+		if !slot.Start.After(f.now()) || conflictsCalendar(slot, busy) {
 			continue
 		}
 		occupied := false

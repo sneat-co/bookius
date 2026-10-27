@@ -128,8 +128,9 @@ func (b *BookingTypeDbo) Validate() error {
 type BookingState string
 
 const (
-	BookingStateConfirmed BookingState = "confirmed"
-	BookingStateCancelled BookingState = "cancelled"
+	BookingStateConfirmed       BookingState = "confirmed"
+	BookingStatePendingCalendar BookingState = "pending-calendar"
+	BookingStateCancelled       BookingState = "cancelled"
 )
 
 // BookingSlot is a concrete time window a booking is requested/confirmed for.
@@ -155,11 +156,19 @@ func (s BookingSlot) Validate() error {
 // BookingDbo is the durable record for a single booking made against a
 // BookingType.
 type BookingDbo struct {
-	SpaceID       string       `json:"spaceID" firestore:"spaceID"`
-	BookingTypeID string       `json:"bookingTypeID" firestore:"bookingTypeID"`
-	BookingPageID string       `json:"bookingPageID,omitempty" firestore:"bookingPageID,omitempty"`
-	State         BookingState `json:"state" firestore:"state"`
-	RequestedSlot BookingSlot  `json:"requestedSlot" firestore:"requestedSlot"`
+	CalendarLease      string       `json:"calendarLease,omitempty" firestore:"calendarLease,omitempty"`
+	CalendarLeaseUntil time.Time    `json:"calendarLeaseUntil,omitempty" firestore:"calendarLeaseUntil,omitempty"`
+	CalendarAttempted  bool         `json:"calendarAttempted,omitempty" firestore:"calendarAttempted,omitempty"`
+	CalendarEventID    string       `json:"calendarEventID,omitempty" firestore:"calendarEventID,omitempty"`
+	CalendarGeneration string       `json:"calendarGeneration,omitempty" firestore:"calendarGeneration,omitempty"`
+	CalendarID         string       `json:"calendarID,omitempty" firestore:"calendarID,omitempty"`
+	CalendarOwner      string       `json:"calendarOwner,omitempty" firestore:"calendarOwner,omitempty"`
+	RequestFingerprint string       `json:"requestFingerprint,omitempty" firestore:"requestFingerprint,omitempty"`
+	SpaceID            string       `json:"spaceID" firestore:"spaceID"`
+	BookingTypeID      string       `json:"bookingTypeID" firestore:"bookingTypeID"`
+	BookingPageID      string       `json:"bookingPageID,omitempty" firestore:"bookingPageID,omitempty"`
+	State              BookingState `json:"state" firestore:"state"`
+	RequestedSlot      BookingSlot  `json:"requestedSlot" firestore:"requestedSlot"`
 	// UserID is the signed-in Sneat user responsible for the booking, when
 	// there is one. Optional: Bookius' original case is an anonymous visitor
 	// booking a slot on a public page, and that must keep working.

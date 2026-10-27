@@ -47,6 +47,7 @@ export class BookiusPublicBookingPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly api = inject(PublicBookingService);
   private loadVersion = 0;
+  private bookingRequest?: Parameters<PublicBookingService['book']>[0];
   private readonly content = viewChild(IonContent);
   readonly page = signal<PublicPage | undefined>(undefined);
   readonly loading = signal(false);
@@ -88,6 +89,15 @@ export class BookiusPublicBookingPageComponent {
   visitorName = '';
   visitorEmail = '';
   constructor() {
+    const saved = sessionStorage.getItem(`bookius-pending:${this.handle}`);
+    if (saved) {
+      try {
+        this.bookingRequest = JSON.parse(saved);
+      } catch {
+        sessionStorage.removeItem(`bookius-pending:${this.handle}`);
+      }
+      if (this.bookingRequest?.handle === this.handle) this.retryBooking();
+    }
     this.load();
   }
   load(preserveError = false) {
@@ -219,6 +229,12 @@ export class BookiusPublicBookingPageComponent {
       minute: '2-digit',
     }).format(new Date(value));
   }
+  confirmedDuration() {
+    const slot = this.confirmed()?.requestedSlot;
+    return slot
+      ? Math.round((Date.parse(slot.end) - Date.parse(slot.start)) / 60000)
+      : 0;
+  }
   slotLabel(slot: PublicSlot) {
     return `${this.dayLabel(dateKey(slot.start, this.timezone), true)}, ${this.timeLabel(slot.start)}–${this.timeLabel(slot.end)}`;
   }
@@ -251,6 +267,10 @@ export class BookiusPublicBookingPageComponent {
     return `${String(hour).padStart(2, '0')}:00`;
   }
   submit() {
+    if (this.bookingRequest) {
+      this.retryBooking();
+      return;
+    }
     const slot = this.selectedSlot();
     if (
       !slot ||
@@ -260,31 +280,59 @@ export class BookiusPublicBookingPageComponent {
       !this.visitorEmail.trim()
     )
       return;
-    this.submitting.set(true);
     this.error.set('');
-    this.api
-      .book({
+    if (!this.bookingRequest)
+      this.bookingRequest = {
+        requestID: Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
+          b.toString(16).padStart(2, '0'),
+        ).join(''),
         handle: this.handle,
         requestedSlot: slot,
         visitorName: this.visitorName.trim(),
         visitorEmail: this.visitorEmail.trim(),
         subject: this.subject,
         message: this.message,
-      })
-      .subscribe({
-        next: (booking) => {
-          this.confirmed.set(booking);
-          this.submitting.set(false);
-        },
-        error: () => {
-          this.submitting.set(false);
+      };
+    sessionStorage.setItem(
+      `bookius-pending:${this.handle}`,
+      JSON.stringify(this.bookingRequest),
+    );
+    this.retryBooking();
+  }
+  hasRetryRequest() {
+    return !!this.bookingRequest;
+  }
+  retryBooking() {
+    if (this.submitting()) return;
+    if (!this.bookingRequest) return;
+    this.submitting.set(true);
+    this.api.book(this.bookingRequest).subscribe({
+      next: (booking) => {
+        this.confirmed.set(booking);
+        if (booking.state !== 'pending-calendar') {
+          sessionStorage.removeItem(`bookius-pending:${this.handle}`);
+          this.bookingRequest = undefined;
+        }
+        this.submitting.set(false);
+      },
+      error: (error: { status?: number }) => {
+        this.submitting.set(false);
+        if (error?.status === 400 || error?.status === 409) {
+          sessionStorage.removeItem(`bookius-pending:${this.handle}`);
+          this.bookingRequest = undefined;
           this.selectedStart = '';
           this.step = 'choose';
           this.error.set(
-            'Booking could not be confirmed. The slot may have been taken. Choose an available time and try again. Your details are saved.',
+            'This request was not accepted. Choose an available time and try again. Your details are saved.',
           );
           this.load(true);
-        },
-      });
+          return;
+        }
+        this.error.set(
+          'Booking could not be confirmed. Retry the same request to check its status. Your details are saved.',
+        );
+        this.load(true);
+      },
+    });
   }
 }

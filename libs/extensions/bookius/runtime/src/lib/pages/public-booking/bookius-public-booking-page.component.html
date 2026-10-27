@@ -9,21 +9,46 @@
         <ion-button
           size="small"
           fill="clear"
-          (click)="load()"
-          [disabled]="loading()"
+          (click)="hasRetryRequest() ? retryBooking() : load()"
+          [disabled]="loading() || submitting()"
           >Retry</ion-button
         >
       </p>
     }
     @if (confirmed(); as booking) {
       <section class="confirmation">
-        <p class="eyebrow">You're all set</p>
-        <h1>Booking confirmed</h1>
-        <p>Your meeting with {{ page()?.displayName }} is booked.</p>
+        @if (booking.state === 'pending-calendar') {
+          <h1>Calendar confirmation pending</h1>
+          <p>
+            Your time is held while we verify the calendar event. This booking
+            is not confirmed yet.
+          </p>
+          <ion-button (click)="retryBooking()" [disabled]="submitting()">{{
+            submitting() ? 'Checking…' : 'Retry confirmation'
+          }}</ion-button>
+        } @else if (booking.state === 'cancelled') {
+          <h1>This time is no longer available</h1>
+          <p>Please choose another time.</p>
+          <ion-button (click)="confirmed.set(undefined); load()"
+            >Choose another time</ion-button
+          >
+        } @else {
+          <p class="eyebrow">You're all set</p>
+          <h1>Booking confirmed</h1>
+          <p>Your meeting with {{ page()?.displayName }} is booked.</p>
+        }
         <h2>{{ slotLabel(booking.requestedSlot) }}</h2>
-        <p>{{ timezone }} · {{ duration }} minutes</p>
+        <p>{{ timezone }} · {{ confirmedDuration() }} minutes</p>
         <p>Reference: {{ booking.id }}</p>
-        <p>Please save these details. No email invitation has been sent.</p>
+        @if (booking.calendarInvitations) {
+          <p>
+            The event is on the host's Google Calendar. Invitations have been
+            requested for both participants; Google notification settings may
+            affect email delivery.
+          </p>
+        } @else if (booking.state === 'confirmed') {
+          <p>Please save these details. No email invitation has been sent.</p>
+        }
       </section>
     } @else if (page(); as profile) {
       <header class="intro">
