@@ -46,19 +46,20 @@ type calendarConnection struct {
 	Reconnect         bool      `firestore:"reconnect"`
 }
 type googleOAuthState struct {
-	SpaceID        string    `firestore:"spaceID"`
-	Owner          string    `firestore:"owner"`
-	Handle         string    `firestore:"handle"`
-	SpaceType      string    `firestore:"spaceType"`
-	BindingHash    string    `firestore:"bindingHash"`
-	Verifier       string    `firestore:"verifier"`
-	ExpiresAt      time.Time `firestore:"expiresAt"`
-	Consumed       bool      `firestore:"consumed"`
-	Finished       bool      `firestore:"finished"`
-	Subject        string    `firestore:"subject"`
-	Email          string    `firestore:"email"`
-	EncryptedToken []byte    `firestore:"encryptedToken"`
-	TokenExpiresAt time.Time `firestore:"tokenExpiresAt"`
+	ConnectionGeneration string    `firestore:"connectionGeneration"`
+	SpaceID              string    `firestore:"spaceID"`
+	Owner                string    `firestore:"owner"`
+	Handle               string    `firestore:"handle"`
+	SpaceType            string    `firestore:"spaceType"`
+	BindingHash          string    `firestore:"bindingHash"`
+	Verifier             string    `firestore:"verifier"`
+	ExpiresAt            time.Time `firestore:"expiresAt"`
+	Consumed             bool      `firestore:"consumed"`
+	Finished             bool      `firestore:"finished"`
+	Subject              string    `firestore:"subject"`
+	Email                string    `firestore:"email"`
+	EncryptedToken       []byte    `firestore:"encryptedToken"`
+	TokenExpiresAt       time.Time `firestore:"tokenExpiresAt"`
 }
 type CalendarStatus struct {
 	Configured        bool                      `json:"configured"`
@@ -193,9 +194,13 @@ func (f *Facade) StartGoogleCalendar(ctx context.Context, owner, handle, binding
 	if e != nil {
 		return "", e
 	}
+	connection, e := f.loadConnection(ctx, typ.SpaceID, owner)
+	if e != nil {
+		return "", e
+	}
 	state, verifier := capability(), capability()
 	r := oauthRecord(state)
-	*r.Data().(*googleOAuthState) = googleOAuthState{SpaceID: typ.SpaceID, Owner: owner, Handle: handle, SpaceType: spaceType, BindingHash: digest(binding), Verifier: verifier, ExpiresAt: f.now().Add(10 * time.Minute)}
+	*r.Data().(*googleOAuthState) = googleOAuthState{ConnectionGeneration: connection.Generation, SpaceID: typ.SpaceID, Owner: owner, Handle: handle, SpaceType: spaceType, BindingHash: digest(binding), Verifier: verifier, ExpiresAt: f.now().Add(10 * time.Minute)}
 	if e = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error { return tx.Insert(ctx, r) }); e != nil {
 		return "", e
 	}
@@ -288,7 +293,7 @@ func (f *Facade) FinishGoogleCalendar(ctx context.Context, owner, state, binding
 			return e
 		}
 		c := cr.Data().(*calendarConnection)
-		if c.Disconnecting {
+		if c.Disconnecting || c.Generation != v.ConnectionGeneration {
 			return ErrCalendarAuth
 		}
 		if c.Pending > 0 && c.Subject != v.Subject {

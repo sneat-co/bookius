@@ -397,3 +397,28 @@ func TestGoogleOAuthCancellationReturnsToSettingsWithoutChangingConnection(t *te
 		t.Fatal("cancel state replay")
 	}
 }
+
+func TestGoogleStaleOAuthFinishCannotRestoreDisconnectedGrant(t *testing.T) {
+	f, _, _, _ := calendarFixture(t)
+	ctx := context.Background()
+	binding := strings.Repeat("c", 64)
+	target, e := f.StartGoogleCalendar(ctx, "owner", "alex", binding, "personal")
+	if e != nil {
+		t.Fatal(e)
+	}
+	u, _ := url.Parse(target)
+	state := u.Query().Get("state")
+	if _, e = f.GoogleCalendarCallback(ctx, state, "code"); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.DisconnectGoogleCalendar(ctx, "owner", "alex"); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.FinishGoogleCalendar(ctx, "owner", state, binding); e == nil {
+		t.Fatal("stale callback restored revoked connection")
+	}
+	connection, _ := f.loadConnection(ctx, "space-1", "owner")
+	if connection.Subject != "" {
+		t.Fatal("disconnected grant restored")
+	}
+}
