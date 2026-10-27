@@ -105,7 +105,7 @@ func TestCalendarSettingsHTTPRequireOwnerAndMembership(t *testing.T) {
 	if ownerPage.Code != 200 || !strings.Contains(ownerPage.Body.String(), "10:00:00Z") {
 		t.Fatalf("owner config %d %s", ownerPage.Code, ownerPage.Body.String())
 	}
-	for _, path := range []string{GoogleCalendarStartPath, GoogleCalendarFinishPath, GoogleCalendarStatusPath, GoogleCalendarSelectPath, GoogleCalendarDisconnectPath, GoogleCalendarRetryPath, OwnerPageGetPath} {
+	for _, path := range []string{GoogleCalendarStartPath, GoogleCalendarStatusPath, GoogleCalendarSelectPath, GoogleCalendarDisconnectPath, GoogleCalendarRetryPath, OwnerPageGetPath} {
 		anonymous := h.(Handler)
 		anonymous.identity = nil
 		if got := post(t, anonymous, path, map[string]string{"handle": "alex"}, ""); got.Code != 401 {

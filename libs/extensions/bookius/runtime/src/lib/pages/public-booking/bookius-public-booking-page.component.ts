@@ -1,6 +1,6 @@
 import { Component, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   IonButton,
   IonContent,
@@ -31,6 +31,7 @@ import {
   selector: 'bookius-public-booking-page',
   imports: [
     FormsModule,
+    RouterLink,
     IonButton,
     IonContent,
     IonHeader,
@@ -46,6 +47,8 @@ import {
 export class BookiusPublicBookingPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly api = inject(PublicBookingService);
+  private readonly router = inject(Router, { optional: true });
+  readonly reference = this.route.snapshot.paramMap.get('reference') || '';
   private loadVersion = 0;
   private bookingRequest?: Parameters<PublicBookingService['book']>[0];
   private readonly content = viewChild(IonContent);
@@ -89,6 +92,11 @@ export class BookiusPublicBookingPageComponent {
   visitorName = '';
   visitorEmail = '';
   constructor() {
+    if (this.reference) {
+      this.loadConfirmation();
+      return;
+    }
+
     const saved = sessionStorage.getItem(`bookius-pending:${this.handle}`);
     if (saved) {
       try {
@@ -100,7 +108,43 @@ export class BookiusPublicBookingPageComponent {
     }
     this.load();
   }
+  loadConfirmation() {
+ this.error.set('');
+    this.loading.set(true);
+    this.api.confirmation(this.handle, this.reference).subscribe({
+      next: (booking) => {
+        this.confirmed.set(booking);
+ this.error.set('');
+        this.loading.set(false);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.error.set(
+          'This confirmation was not found. Check the complete link.',
+        );
+      },
+    });
+  }
+  confirmationEmailText() {
+    switch (this.confirmed()?.confirmationEmail) {
+      case 'accepted':
+        return 'Email accepted by our email provider. Check your inbox and spam folder.';
+      case 'sending':
+        return 'Email submission is in progress.';
+      case 'uncertain':
+        return 'Email acceptance is uncertain. The host can review or retry it.';
+      case 'failed':
+        return 'The email could not be submitted. The host can retry it.';
+      default:
+        return 'Email has not been sent for this booking.';
+    }
+  }
   load(preserveError = false) {
+    if (this.reference) {
+      this.loadConfirmation();
+      return;
+    }
+
     const version = ++this.loadVersion;
     this.loading.set(true);
     if (!preserveError) this.error.set('');
@@ -302,6 +346,9 @@ export class BookiusPublicBookingPageComponent {
     );
     this.retryBooking();
   }
+  chooseAnotherTime() {
+    void this.router?.navigate(['/meet', this.handle], { replaceUrl: true });
+  }
   hasRetryRequest() {
     return !!this.bookingRequest;
   }
@@ -312,6 +359,15 @@ export class BookiusPublicBookingPageComponent {
     this.api.book(this.bookingRequest).subscribe({
       next: (booking) => {
         this.confirmed.set(booking);
+        const contact =
+          this.bookingRequest?.visitorEmail || this.visitorEmail.trim();
+        if (booking.id && contact)
+          localStorage.setItem(`bookius-contact-email:${booking.id}`, contact);
+        if (booking.id)
+          void this.router?.navigate(
+            ['/meet', this.handle, 'confirmation', booking.id],
+            { replaceUrl: true },
+          );
         if (booking.state !== 'pending-calendar') {
           sessionStorage.removeItem(`bookius-pending:${this.handle}`);
           this.bookingRequest = undefined;

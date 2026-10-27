@@ -22,7 +22,7 @@ var ErrUnavailable = errors.New("google calendar is unavailable; reconnect or re
 var ErrNotFound = errors.New("calendar event not found")
 var ErrConflict = errors.New("calendar event identifier already exists")
 
-const RedirectURI = "https://api.sneat.cloud/v0/bookius/google_calendar_callback"
+const RedirectURI = "https://book-online.app/google-calendar/callback"
 
 var Scopes = []string{"openid", "email", "https://www.googleapis.com/auth/calendar.events.freebusy", "https://www.googleapis.com/auth/calendar.events.owned", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"}
 

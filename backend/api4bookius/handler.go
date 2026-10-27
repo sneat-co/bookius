@@ -31,6 +31,10 @@ const (
 // Identity resolves a verified bearer token to a Sneat user ID. Mirrors
 // togethered/backend/api4togd.Identity so the host can reuse the same
 // Firebase-token adapter for both extensions.
+type VerifiedEmailIdentity interface {
+	VerifiedEmail(context.Context, string) (uid, email string, verified, ok bool)
+}
+
 type Identity interface {
 	UserID(ctx context.Context, bearerToken string) (string, bool)
 }
@@ -71,17 +75,17 @@ func NewHandler(getFacade FacadeProvider, identity Identity, membership SpaceMem
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == GoogleCalendarCallbackPath && r.Method == http.MethodGet {
-		h.googleCalendarCallback(w, r)
-		return
-	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	switch r.URL.Path {
-	case GoogleCalendarStartPath, GoogleCalendarFinishPath, GoogleCalendarStatusPath, GoogleCalendarSelectPath, GoogleCalendarDisconnectPath, GoogleCalendarRetryPath:
+	case GoogleCalendarCompletePath:
+		h.googleCalendarComplete(w, r)
+	case PublicConfirmationGetPath, OwnerConfirmationSendPath, BookingFinalisePath, UpcomingBookingsPath:
+		h.confirmation(w, r)
+	case GoogleCalendarStartPath, GoogleCalendarStatusPath, GoogleCalendarSelectPath, GoogleCalendarDisconnectPath, GoogleCalendarRetryPath:
 		h.googleCalendar(w, r)
 	case OwnerPageGetPath, PublicPageGetPath, PublicPagePublishPath, PublicBookingCreatePath, OwnerBookingsListPath:
 		h.publicPage(w, r)
@@ -282,7 +286,16 @@ func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "unable to create booking")
 		return
 	}
-	created, err := f.CreateBooking(r.Context(), facade4bookius.CreateBookingRequest{
+	var verified *facade4bookius.VerifiedContact
+	if resolver, ok := h.identity.(VerifiedEmailIdentity); ok && bearerToken(r) != "" {
+		uid, email, confirmed, valid := resolver.VerifiedEmail(r.Context(), bearerToken(r))
+		if !valid {
+			writeError(w, 401, "sign in again to book")
+			return
+		}
+		verified = &facade4bookius.VerifiedContact{UID: uid, Email: email, Verified: confirmed}
+	}
+	created, err := f.CreateBooking(r.Context(), facade4bookius.CreateBookingRequest{VerifiedContact: verified,
 		RequestID:     body.RequestID,
 		SpaceID:       body.SpaceID,
 		BookingTypeID: body.BookingTypeID,

@@ -50,6 +50,42 @@ export const bookiusRoutes: Route[] = [
 
 export const bookiusPublicRoutes: Route[] = [
   {
+    path: 'booking-email-sign-in',
+    loadComponent: () =>
+      import('./pages/public-booking/booking-email-sign-in.component').then(
+        (m) => m.BookingEmailSignInComponent,
+      ),
+  },
+  {
+    path: 'booking-finalise/:reference',
+    loadComponent: () =>
+      import('./pages/public-booking/booking-finalise.component').then(
+        (m) => m.BookingFinaliseComponent,
+      ),
+  },
+  {
+    path: 'my-bookings',
+    loadComponent: () =>
+      import('./pages/public-booking/upcoming-bookings.component').then(
+        (m) => m.UpcomingBookingsComponent,
+      ),
+  },
+  {
+    path: 'google-calendar/callback',
+    loadComponent: () =>
+      import('./pages/public-booking/google-calendar-callback.component').then(
+        (m) => m.GoogleCalendarCallbackComponent,
+      ),
+    data: { title: 'Connect Google Calendar' },
+  },
+  {
+    path: 'meet/:handle/confirmation/:reference',
+    loadComponent: () =>
+      import('./pages/public-booking/bookius-public-booking-page.component').then(
+        (m) => m.BookiusPublicBookingPageComponent,
+      ),
+  },
+  {
     path: 'meet/:handle',
     loadComponent: () =>
       import('./pages/public-booking/bookius-public-booking-page.component').then(

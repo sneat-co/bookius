@@ -2,6 +2,27 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <script>
+      if (location.pathname === '/booking-email-sign-in') {
+        Object.defineProperty(window, '__bookiusEmailReturn', {
+          value: location.href,
+          configurable: true,
+        });
+        history.replaceState(null, '', location.pathname);
+      }
+      if (location.pathname === '/google-calendar/callback') {
+        const params = new URLSearchParams(location.search);
+        Object.defineProperty(window, '__bookiusGoogleReturn', {
+          value: {
+            state: params.get('state') || '',
+            code: params.get('code') || '',
+          },
+          configurable: true,
+        });
+        history.replaceState(null, '', location.pathname);
+      }
+    </script>
     <title>bookius-app</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />

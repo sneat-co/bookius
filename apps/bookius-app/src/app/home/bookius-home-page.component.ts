@@ -1,3 +1,4 @@
+import { RouterLink } from '@angular/router';
 import { Component } from '@angular/core';
 import { IonButtons } from '@ionic/angular/ion-buttons';
 import { IonContent } from '@ionic/angular/ion-content';
@@ -15,6 +16,7 @@ import { SpaceService } from '@sneat/space-services';
 @Component({
   selector: 'bookius-home-page',
   imports: [
+    RouterLink,
     IonHeader,
     IonToolbar,
     IonTitle,
@@ -37,6 +39,7 @@ import { SpaceService } from '@sneat/space-services';
       </ion-toolbar>
     </ion-header>
     <ion-content class="ion-padding">
+      <p><a routerLink="/my-bookings">My upcoming bookings</a></p>
       <sneat-spaces-card />
     </ion-content>
   `,

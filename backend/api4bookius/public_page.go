@@ -106,7 +106,7 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 			}
 			views := make([]map[string]any, 0, len(bookings))
 			for _, b := range bookings {
-				views = append(views, map[string]any{"ID": b.ID, "state": b.State, "visitorName": b.VisitorName, "visitorEmail": b.VisitorEmail, "subject": b.Subject, "message": b.Message, "requestedSlot": b.RequestedSlot})
+				views = append(views, map[string]any{"ID": b.ID, "state": b.State, "confirmationEmail": f.ConfirmationEmailStatus(b), "emailRetryNeedsAcknowledgement": f.ConfirmationRetryNeedsAcknowledgement(b), "visitorName": b.VisitorName, "visitorEmail": b.VisitorEmail, "subject": b.Subject, "message": b.Message, "requestedSlot": b.RequestedSlot})
 			}
 			writeJSON(w, 200, views)
 			return
@@ -117,9 +117,22 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid slot")
 			return
 		}
-		booking, createErr := f.CreatePublicBooking(r.Context(), body.Handle, facade4bookius.CreateBookingRequest{RequestID: body.RequestID, RequestedSlot: slot, VisitorName: body.VisitorName, VisitorEmail: body.VisitorEmail, Subject: body.Subject, Message: body.Message})
+		var verified *facade4bookius.VerifiedContact
+		if resolver, ok := h.identity.(VerifiedEmailIdentity); ok && bearerToken(r) != "" {
+			uid, email, confirmed, valid := resolver.VerifiedEmail(r.Context(), bearerToken(r))
+			if !valid {
+				writeError(w, 401, "sign in again to book")
+				return
+			}
+			verified = &facade4bookius.VerifiedContact{UID: uid, Email: email, Verified: confirmed}
+		}
+		booking, createErr := f.CreatePublicBooking(r.Context(), body.Handle, facade4bookius.CreateBookingRequest{VerifiedContact: verified, RequestID: body.RequestID, RequestedSlot: slot, VisitorName: body.VisitorName, VisitorEmail: body.VisitorEmail, Subject: body.Subject, Message: body.Message})
 		err = createErr
 		if err == nil {
+			if confirmation, readErr := f.GetPublicConfirmation(r.Context(), body.Handle, booking.ID); readErr == nil {
+				writeJSON(w, 201, confirmation)
+				return
+			}
 			writeJSON(w, 201, map[string]any{"id": booking.ID, "state": booking.State, "requestedSlot": booking.RequestedSlot, "calendarInvitations": booking.CalendarEventID != "" && booking.State == "confirmed"})
 			return
 		}
