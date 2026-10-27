@@ -40,12 +40,14 @@ type PublishPublicPageRequest struct {
 }
 
 type PublicPage struct {
-	DurationOptions []int                        `json:"durationOptions"`
-	Handle          string                       `json:"handle"`
-	DisplayName     string                       `json:"displayName"`
-	DurationMinutes int                          `json:"durationMinutes"`
-	Timezone        string                       `json:"timezone"`
-	Slots           []models4bookius.BookingSlot `json:"slots"`
+	CalendarConnected        bool                         `json:"calendarConnected"`
+	EmailConfirmationEnabled bool                         `json:"emailConfirmationEnabled"`
+	DurationOptions          []int                        `json:"durationOptions"`
+	Handle                   string                       `json:"handle"`
+	DisplayName              string                       `json:"displayName"`
+	DurationMinutes          int                          `json:"durationMinutes"`
+	Timezone                 string                       `json:"timezone"`
+	Slots                    []models4bookius.BookingSlot `json:"slots"`
 }
 
 func (f *Facade) PublishPublicPage(ctx context.Context, owner string, req PublishPublicPageRequest) error {
@@ -148,7 +150,7 @@ func (f *Facade) GetPublicPage(ctx context.Context, handle string, requestedDura
 	if !publicDurationAllowed(typ.BookingTypeDbo, duration) {
 		return PublicPage{}, validation.NewErrBadRequestFieldValue("durationMinutes", "select a supported duration")
 	}
-	page := PublicPage{Handle: handle, DisplayName: typ.Title, DurationMinutes: duration, DurationOptions: publicDurationOptions(typ.BookingTypeDbo), Timezone: typ.Timezone, Slots: []models4bookius.BookingSlot{}}
+	page := PublicPage{EmailConfirmationEnabled: f.confirmationEmail != nil, Handle: handle, DisplayName: typ.Title, DurationMinutes: duration, DurationOptions: publicDurationOptions(typ.BookingTypeDbo), Timezone: typ.Timezone, Slots: []models4bookius.BookingSlot{}}
 	bookings, err := f.listBookings(ctx, typ.SpaceID, func(b *models4bookius.BookingDbo) bool { return b.BookingTypeID == typ.ID })
 	if err != nil {
 		return PublicPage{}, err
@@ -166,6 +168,7 @@ func (f *Facade) GetPublicPage(ctx context.Context, handle string, requestedDura
 		if e != nil {
 			return PublicPage{}, e
 		}
+		page.CalendarConnected = c.Subject != ""
 		busy, e = f.calendarBusy(ctx, typ, c, slots[0].Start, slots[len(slots)-1].End)
 		if e != nil {
 			return PublicPage{}, e
@@ -177,6 +180,9 @@ func (f *Facade) GetPublicPage(ctx context.Context, handle string, requestedDura
 		}
 		occupied := false
 		for _, b := range bookings {
+			if b.State == models4bookius.BookingStateAwaitingConfirmation && !b.HoldUntil.After(f.now()) {
+				continue
+			}
 			if b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End) {
 				occupied = true
 				break

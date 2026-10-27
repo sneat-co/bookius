@@ -17,29 +17,52 @@
     }
     @if (confirmed(); as booking) {
       <section class="confirmation">
-        @if (booking.state === 'pending-calendar') {
+        @if (booking.state === 'awaiting-confirmation') {
+          <h1>Awaiting confirmation</h1>
+          <p>Use the email sign-in link to confirm your contact and finalise this booking.</p>
+          @if(booking.reservationActive&&booking.holdUntil){<p>Your slot is reserved until {{timeLabel(booking.holdUntil)}} ({{timezone}}). The reservation lasts 15 minutes.</p>}@else{<p>The initial reservation has expired. Your link still works; we will confirm only if the time remains available and has not passed.</p>}
+        } @else if (booking.state === 'pending-calendar') {
           <h1>Calendar confirmation pending</h1>
           <p>
             Your time is held while we verify the calendar event. This booking
             is not confirmed yet.
           </p>
-          <ion-button (click)="retryBooking()" [disabled]="submitting()">{{
-            submitting() ? 'Checking…' : 'Retry confirmation'
-          }}</ion-button>
+          <ion-button
+            (click)="hasRetryRequest() ? retryBooking() : load()"
+            [disabled]="submitting()"
+            >{{ submitting() ? 'Checking…' : hasRetryRequest() ? 'Retry confirmation' : 'Refresh status' }}</ion-button
+          >
         } @else if (booking.state === 'cancelled') {
           <h1>This time is no longer available</h1>
           <p>Please choose another time.</p>
-          <ion-button (click)="confirmed.set(undefined); load()"
+          <ion-button (click)="chooseAnotherTime()"
             >Choose another time</ion-button
           >
         } @else {
           <p class="eyebrow">You're all set</p>
           <h1>Booking confirmed</h1>
-          <p>Your meeting with {{ page()?.displayName }} is booked.</p>
+          <p>
+            Your meeting with
+            {{ booking.displayName || page()?.displayName }} is booked.
+          </p>
         }
         <h2>{{ slotLabel(booking.requestedSlot) }}</h2>
         <p>{{ timezone }} · {{ confirmedDuration() }} minutes</p>
         <p>Reference: {{ booking.id }}</p>
+        @if (
+          booking.state === 'awaiting-confirmation' ||
+          booking.state === 'pending-calendar'
+        ) {
+          <p>
+            <a
+              [routerLink]="['/booking-finalise', booking.id]"
+              [queryParams]="{ handle }"
+              >Continue confirmation after signing in</a
+            >
+          </p>
+        }
+        <p><a routerLink="/my-bookings">My upcoming bookings</a></p>
+        <p>{{ confirmationEmailText() }}</p>
         @if (booking.calendarInvitations) {
           <p>
             The event is on the host's Google Calendar. Invitations have been
@@ -47,7 +70,9 @@
             affect email delivery.
           </p>
         } @else if (booking.state === 'confirmed') {
-          <p>Please save these details. No email invitation has been sent.</p>
+          <p>
+            Google Calendar invitations were not requested for this booking.
+          </p>
         }
       </section>
     } @else if (page(); as profile) {
@@ -377,11 +402,12 @@
               @if (submitting()) {
                 <ion-spinner />
               }
-              Confirm booking</ion-button
+              Continue booking</ion-button
             >
             <p class="subtle">
-              Your booking is confirmed on the next screen. No email invitation
-              is sent.
+              Signed-in visitors using their verified contact can book
+              immediately. Otherwise, use the email sign-in link to confirm your
+              booking; your time is reserved for 15 minutes.
             </p>
           </form>
         </section>

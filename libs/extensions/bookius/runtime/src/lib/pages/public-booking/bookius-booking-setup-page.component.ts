@@ -142,6 +142,9 @@ import {
         }
         <bookius-google-calendar-settings [handle]="publishedHandle()" />
         <h2>Bookings</h2>
+        @if (emailNotice()) {
+          <p role="status">{{ emailNotice() }}</p>
+        }
         @if (bookingsLoaded() && !bookings().length) {
           <p>No confirmed bookings.</p>
         }
@@ -157,6 +160,34 @@ import {
                 <p>{{ booking.visitorEmail }}</p>
                 <p>{{ booking.subject }}</p>
                 <p>{{ booking.message }}</p>
+                <p>
+                  Email status: {{ booking.confirmationEmail || 'not sent' }}
+                </p>
+                @if (
+                  booking.emailRetryNeedsAcknowledgement ||
+                  booking.confirmationEmail === 'uncertain'
+                ) {
+                  <label
+                    ><input
+                      type="checkbox"
+                      [ngModel]="duplicateRisk()[booking.ID] || false"
+                      (ngModelChange)="acknowledgeRisk(booking.ID, $event)"
+                    />
+                    Retrying an uncertain email may send a duplicate.</label
+                  >
+                }
+                @if (
+                  booking.state === 'confirmed' ||
+                  booking.state === 'awaiting-confirmation'
+                ) {
+                  <ion-button
+                    type="button"
+                    fill="outline"
+                    (click)="sendConfirmation(booking)"
+                    [disabled]="busy()"
+                    >Send confirmation email</ion-button
+                  >
+                }
               </div></ion-item
             >
           }
@@ -172,6 +203,8 @@ export class BookiusBookingSetupPageComponent {
     this.route.snapshot.pathFromRoot
       .map((r) => r.paramMap.get('spaceID'))
       .find(Boolean) || '';
+  readonly duplicateRisk = signal<Record<string, boolean>>({});
+  readonly emailNotice = signal('');
   handle = this.route.snapshot.queryParamMap.get('handle') || '';
   displayName = '';
   durationMinutes = 30;
@@ -252,6 +285,42 @@ export class BookiusBookingSetupPageComponent {
         this.error.set(
           'Unable to load this page. Sign in as its owner, or publish a new handle.',
         );
+      },
+    });
+  }
+  acknowledgeRisk(id: string, value: boolean) {
+    this.duplicateRisk.update((values) => ({ ...values, [id]: value }));
+  }
+  sendConfirmation(booking: OwnerBooking) {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.error.set('');
+    this.emailNotice.set('');
+    const acknowledged = !!this.duplicateRisk()[booking.ID];
+    this.acknowledgeRisk(booking.ID, false);
+    this.api.sendConfirmation(this.handle, booking.ID, acknowledged).subscribe({
+      next: (result) => {
+        this.api.bookings(this.handle).subscribe({
+          next: (list) => {
+            this.bookings.set(list);
+            this.busy.set(false);
+            this.emailNotice.set(
+              result.confirmationEmail === 'accepted'
+                ? 'Contact email accepted by our provider. Inbox delivery is not verified.'
+                : `Email status: ${result.confirmationEmail || 'not sent'}`,
+            );
+          },
+          error: () => {
+            this.busy.set(false);
+            this.error.set(
+              'Email status could not be refreshed. Retry loading bookings.',
+            );
+          },
+        });
+      },
+      error: () => {
+        this.busy.set(false);
+        this.error.set('Unable to send email. Check booking status and retry.');
       },
     });
   }

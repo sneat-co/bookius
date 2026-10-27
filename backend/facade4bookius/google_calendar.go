@@ -531,3 +531,61 @@ func (f *Facade) RetryOwnerCalendarBookings(ctx context.Context, owner, handle s
 	}
 	return nil
 }
+
+// GoogleOAuthContext exposes only authenticated routing metadata, never tokens,
+// codes or the verifier. It binds the original owner and browser before exchange.
+type GoogleOAuthContext struct {
+	Handle    string `json:"handle"`
+	SpaceID   string `json:"spaceID"`
+	SpaceType string `json:"spaceType"`
+	Failed    bool   `json:"failed"`
+	Consumed  bool   `json:"-"`
+	Finished  bool   `json:"-"`
+	Ready     bool   `json:"-"`
+}
+
+func (f *Facade) GoogleOAuthContext(ctx context.Context, owner, state, binding string) (GoogleOAuthContext, error) {
+	if len(state) != 43 || len(binding) < 32 {
+		return GoogleOAuthContext{}, ErrCalendarAuth
+	}
+	r := oauthRecord(state)
+	if e := f.db.Get(ctx, r); e != nil {
+		return GoogleOAuthContext{}, ErrCalendarAuth
+	}
+	v := r.Data().(*googleOAuthState)
+	if v.Owner != owner || subtle.ConstantTimeCompare([]byte(v.BindingHash), []byte(digest(binding))) != 1 || !v.ExpiresAt.After(f.now()) {
+		return GoogleOAuthContext{}, ErrCalendarAuth
+	}
+	t, e := f.ownedType(ctx, owner, v.Handle)
+	if e != nil || t.SpaceID != v.SpaceID {
+		return GoogleOAuthContext{}, ErrCalendarAuth
+	}
+	return GoogleOAuthContext{Handle: v.Handle, SpaceID: v.SpaceID, SpaceType: v.SpaceType, Consumed: v.Consumed, Finished: v.Finished, Ready: len(v.EncryptedToken) > 0}, nil
+}
+
+// CompleteGoogleCalendar handles UI-return retries without ever exchanging the
+// same code twice. Membership is checked by the HTTP boundary on this context.
+func (f *Facade) CompleteGoogleCalendar(ctx context.Context, owner, state, binding, code string) (GoogleOAuthContext, error) {
+	info, e := f.GoogleOAuthContext(ctx, owner, state, binding)
+	if e != nil {
+		return info, e
+	}
+	if info.Finished {
+		return info, nil
+	}
+	if !info.Consumed {
+		if _, e = f.GoogleCalendarCallback(ctx, state, code); e != nil {
+			return info, e
+		}
+		info, e = f.GoogleOAuthContext(ctx, owner, state, binding)
+		if e != nil {
+			return info, e
+		}
+	}
+	if !info.Ready {
+		info.Failed = true
+		return info, nil
+	}
+	e = f.FinishGoogleCalendar(ctx, owner, info.Handle, info.SpaceID, state, binding)
+	return info, e
+}

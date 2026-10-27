@@ -27,7 +27,6 @@ describe('Google Calendar settings', () => {
     const api = {
       calendarStatus: vi.fn(() => of(status)),
       calendarStart: vi.fn(() => throwError(() => new Error('unconfigured'))),
-      calendarFinish: vi.fn(() => of({ ok: true })),
       calendarSelect: vi.fn(() => of({ ok: true })),
       calendarDisconnect: vi.fn(() => of({ ok: true })),
       calendarRetry: vi.fn(() => of({ ok: true })),
@@ -66,20 +65,7 @@ describe('Google Calendar settings', () => {
     expect(c.error()).toContain('Unable to start');
     expect(sessionStorage.getItem('bookius-google:alex')?.length).toBe(64);
   });
-  it('finishes a cold OAuth return using the original browser binding and scrubs the state URL', () => {
-    sessionStorage.setItem(
-      'bookius-google:alex',
-      'original-browser-capability',
-    );
-    const { api, router } = settings(false, 'opaque-state');
-    expect(api.calendarFinish).toHaveBeenCalledWith(
-      'alex',
-      'opaque-state',
-      'original-browser-capability',
-    );
-    expect(router.navigate).toHaveBeenCalled();
-    expect(sessionStorage.getItem('bookius-google:alex')).toBeNull();
-  });
+
   it('selects the owned primary calendar and saves both conflict and invitation settings', () => {
     const { c, api } = settings(true);
     expect(c.writeCalendar).toBe('main');

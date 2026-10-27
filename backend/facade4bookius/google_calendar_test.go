@@ -149,7 +149,7 @@ func TestGoogleCalendarBusyAllDurationsAndOwnerWindows(t *testing.T) {
 	if e != nil || len(owner.Slots) != 1 {
 		t.Fatalf("owner windows %+v %v", owner, e)
 	}
-	_, e = f.CreateBooking(ctx, req)
+	_, e = f.createBooking(ctx, req)
 	if !errors.Is(e, ErrBookingSlotFull) {
 		t.Fatalf("generic bypass %v", e)
 	}
@@ -162,16 +162,16 @@ func TestGoogleCalendarIdempotentTimeoutAndOwnership(t *testing.T) {
 	f, p, _, req := calendarFixture(t)
 	ctx := context.Background()
 	p.uncertain = true
-	made, e := f.CreateBooking(ctx, req)
+	made, e := f.createBooking(ctx, req)
 	if e != nil || made.State != models4bookius.BookingStateConfirmed || p.inserted != 1 {
 		t.Fatalf("booking %+v %v inserts %d", made, e, p.inserted)
 	}
-	again, e := f.CreateBooking(ctx, req)
+	again, e := f.createBooking(ctx, req)
 	if e != nil || again.ID != made.ID || p.inserted != 1 {
 		t.Fatal("retry duplicated invitation")
 	}
 	req.VisitorEmail = "attacker@example.com"
-	if _, e = f.CreateBooking(ctx, req); e == nil {
+	if _, e = f.createBooking(ctx, req); e == nil {
 		t.Fatal("request capability accepted a different payload")
 	}
 	event := p.events[made.ID]
@@ -186,14 +186,14 @@ func TestGoogleCalendarPendingRetainsOccupancyAndRecovery(t *testing.T) {
 	f, p, _, req := calendarFixture(t)
 	ctx := context.Background()
 	p.getErr = googlecalendar.ErrUnavailable
-	made, e := f.CreateBooking(ctx, req)
+	made, e := f.createBooking(ctx, req)
 	if e != nil || made.State != models4bookius.BookingStatePendingCalendar {
 		t.Fatalf("%+v %v", made, e)
 	}
 	other := req
 	other.RequestID = strings.Repeat("c", 64)
 	other.RequestedSlot.End = other.RequestedSlot.Start.Add(20 * time.Minute)
-	if _, e = f.CreateBooking(ctx, other); !errors.Is(e, ErrBookingSlotFull) {
+	if _, e = f.createBooking(ctx, other); !errors.Is(e, ErrBookingSlotFull) {
 		t.Fatalf("mixed duration overlap %v", e)
 	}
 	if e = f.DisconnectGoogleCalendar(ctx, "owner", "alex"); !errors.Is(e, ErrCalendarPending) {
@@ -243,7 +243,7 @@ func TestGoogleEventRecoveryRejectsUnknownOwnership(t *testing.T) {
 	wrong := bookingEvent(Booking{ID: calendarBookingID(req), BookingDbo: models4bookius.BookingDbo{RequestedSlot: req.RequestedSlot}}, "host@example.com")
 	wrong.ID = calendarBookingID(req)
 	p.events[wrong.ID] = wrong
-	made, e := f.CreateBooking(context.Background(), req)
+	made, e := f.createBooking(context.Background(), req)
 	if e != nil || made.State != models4bookius.BookingStatePendingCalendar || p.inserted != 0 {
 		t.Fatalf("unknown event accepted %+v %v", made, e)
 	}
@@ -256,7 +256,7 @@ func TestGoogleTokenRefreshAndRevokedFailClosed(t *testing.T) {
 		t.Fatal("revoked access exposed slots")
 	}
 	req.RequestedSlot.Start = now.Add(time.Hour)
-	if _, e := f.CreateBooking(context.Background(), req); e == nil {
+	if _, e := f.createBooking(context.Background(), req); e == nil {
 		t.Fatal("revoked access accepted booking")
 	}
 	status, e := f.GoogleCalendarStatus(context.Background(), "owner", "alex")
@@ -278,7 +278,7 @@ func TestCalendarBookingDBFinalizationFailureIsRecoverable(t *testing.T) {
 		t.Fatal(e)
 	}
 	p.events[b.ID] = bookingEvent(b, c.Email)
-	made, e := f.CreateBooking(ctx, req)
+	made, e := f.createBooking(ctx, req)
 	if e != nil || made.State != models4bookius.BookingStateConfirmed || p.inserted != 0 {
 		t.Fatalf("crash recovery %+v %v", made, e)
 	}
@@ -286,7 +286,7 @@ func TestCalendarBookingDBFinalizationFailureIsRecoverable(t *testing.T) {
 func TestGoogleReconnectPendingPreservesGeneration(t *testing.T) {
 	f, p, _, req := calendarFixture(t)
 	p.getErr = googlecalendar.ErrUnavailable
-	_, _ = f.CreateBooking(context.Background(), req)
+	_, _ = f.createBooking(context.Background(), req)
 	before, _ := f.loadConnection(context.Background(), "space-1", "owner")
 	binding := strings.Repeat("f", 64)
 	target, _ := f.StartGoogleCalendar(context.Background(), "owner", "alex", binding, "personal")
@@ -322,7 +322,7 @@ func TestGoogleMixedDurationRaceAndDuplicateRetry(t *testing.T) {
 		go func(r CreateBookingRequest) {
 			defer group.Done()
 			<-start
-			_, e := f.CreateBooking(ctx, r)
+			_, e := f.createBooking(ctx, r)
 			results <- e
 		}(r)
 	}
@@ -352,7 +352,7 @@ func TestGoogleSameRequestConcurrentRetriesInsertOnce(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			b, e := f.CreateBooking(ctx, req)
+			b, e := f.createBooking(ctx, req)
 			if e == nil && b.ID != calendarBookingID(req) {
 				e = errors.New("retry changed identity")
 			}
@@ -376,7 +376,7 @@ func TestGoogleMissingHostConfigurationFailsClosedForConnectedPage(t *testing.T)
 	if _, e := f.GetPublicPage(context.Background(), "alex"); e == nil {
 		t.Fatal("missing provider exposed connected availability")
 	}
-	if _, e := f.CreateBooking(context.Background(), req); e == nil {
+	if _, e := f.createBooking(context.Background(), req); e == nil {
 		t.Fatal("missing provider accepted connected booking")
 	}
 }
@@ -434,7 +434,7 @@ func TestGoogleMalformedEmailCannotReserveOrWedgeConnection(t *testing.T) {
 	ctx := context.Background()
 	for _, email := range []string{"@", "x@", "a@@b", "a@-bad.example", "Name <good@example.com>", "a@localhost", "a@bad..example"} {
 		req.VisitorEmail = email
-		if _, e := f.CreateBooking(ctx, req); e == nil {
+		if _, e := f.createBooking(ctx, req); e == nil {
 			t.Fatalf("accepted %q", email)
 		}
 	}
@@ -447,7 +447,7 @@ func TestGoogleMalformedEmailCannotReserveOrWedgeConnection(t *testing.T) {
 func TestGoogleDefinitiveFirstInsertRejectionReleasesReservation(t *testing.T) {
 	f, p, _, req := calendarFixture(t)
 	p.rejected = true
-	b, e := f.CreateBooking(context.Background(), req)
+	b, e := f.createBooking(context.Background(), req)
 	if e != nil || b.State != models4bookius.BookingStateCancelled {
 		t.Fatalf("rejected event left pending %+v %v", b, e)
 	}
@@ -495,7 +495,7 @@ func TestGoogleLaterRejectionCannotReleasePriorUncertainAttempt(t *testing.T) {
 		t.Fatal(e)
 	}
 	p.rejected = true
-	b, e = f.CreateBooking(ctx, req)
+	b, e = f.createBooking(ctx, req)
 	if e != nil || b.State != models4bookius.BookingStatePendingCalendar {
 		t.Fatalf("prior uncertain attempt released %+v %v", b, e)
 	}
@@ -508,14 +508,14 @@ func TestGoogleLaterRejectionCannotReleasePriorUncertainAttempt(t *testing.T) {
 func TestGoogleConfirmedRetrySurvivesDisconnect(t *testing.T) {
 	f, p, _, req := calendarFixture(t)
 	ctx := context.Background()
-	made, e := f.CreateBooking(ctx, req)
+	made, e := f.createBooking(ctx, req)
 	if e != nil || made.State != models4bookius.BookingStateConfirmed {
 		t.Fatal(e)
 	}
 	if e = f.DisconnectGoogleCalendar(ctx, "owner", "alex"); e != nil {
 		t.Fatal(e)
 	}
-	again, e := f.CreateBooking(ctx, req)
+	again, e := f.createBooking(ctx, req)
 	if e != nil || again.ID != made.ID || again.State != models4bookius.BookingStateConfirmed || p.inserted != 1 {
 		t.Fatalf("confirmed retry lost after disconnect %+v %v inserts=%d", again, e, p.inserted)
 	}
@@ -536,7 +536,7 @@ func TestPublicNonconnectedRetryIsIdempotentAfterLostResponse(t *testing.T) {
 	}
 	now = now.Add(4 * time.Hour)
 	again, e := f.CreatePublicBooking(ctx, "alex", req)
-	if e != nil || again.ID != made.ID || again.State != models4bookius.BookingStateConfirmed {
+	if e != nil || again.ID != made.ID || again.State != models4bookius.BookingStateAwaitingConfirmation {
 		t.Fatalf("nonconnected retry lost %+v %v", again, e)
 	}
 	req.VisitorEmail = "other@example.com"

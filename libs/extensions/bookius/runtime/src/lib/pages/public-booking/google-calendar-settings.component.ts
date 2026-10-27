@@ -1,6 +1,6 @@
 import { Component, effect, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute } from '@angular/router';
 import {
   IonButton,
   IonCheckbox,
@@ -137,7 +137,6 @@ export class GoogleCalendarSettingsComponent {
   readonly handle = input.required<string>();
   private readonly api = inject(PublicBookingService);
   private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
   readonly status = signal<CalendarStatus | undefined>(undefined);
   readonly busy = signal(false);
   readonly error = signal('');
@@ -153,34 +152,7 @@ export class GoogleCalendarSettingsComponent {
       const handle = this.handle();
       if (!handle || handle === this.lastHandle) return;
       this.lastHandle = handle;
-      const state = this.route.snapshot.queryParamMap.get('googleState');
-      const binding = sessionStorage.getItem(this.bindingKey());
-      if (state && binding) {
-        this.busy.set(true);
-        this.api.calendarFinish(handle, state, binding).subscribe({
-          next: () => {
-            sessionStorage.removeItem(this.bindingKey());
-            void this.router.navigate([], {
-              relativeTo: this.route,
-              queryParams: { googleState: null },
-              queryParamsHandling: 'merge',
-              replaceUrl: true,
-            });
-            this.busy.set(false);
-            this.load();
-          },
-          error: () =>
-            this.failed(
-              'Connection was not completed. Connect again from this browser.',
-            ),
-        });
-      } else {
-        if (state)
-          this.error.set(
-            'Connection was not completed in this browser. Connect again.',
-          );
-        this.load();
-      }
+      this.load();
     });
   }
   private bindingKey() {
@@ -228,7 +200,18 @@ export class GoogleCalendarSettingsComponent {
     this.busy.set(true);
     this.error.set('');
     this.api.calendarStart(this.handle(), binding, spaceType).subscribe({
-      next: ({ url }) => location.assign(url),
+      next: ({ url }) => {
+        const state = new URL(url).searchParams.get('state');
+        if (!state) {
+          this.failed('Unable to start connection.');
+          return;
+        }
+        sessionStorage.setItem(
+          `bookius-google-state:${state}`,
+          JSON.stringify({ handle: this.handle(), binding, spaceType }),
+        );
+        location.assign(url);
+      },
       error: () =>
         this.failed(
           'Unable to start Google connection. Retry or check service configuration.',

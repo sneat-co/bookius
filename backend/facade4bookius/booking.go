@@ -237,15 +237,24 @@ func (f *Facade) ResolveBookingTypeIDBySlug(ctx context.Context, spaceID, slug s
 }
 
 // CreateBookingRequest is a customer's request to book against a BookingType.
+type VerifiedContact struct {
+	UID      string
+	Email    string
+	Verified bool
+}
+
 type CreateBookingRequest struct {
-	RequestID     string
-	calendar      *calendarConnection
-	calendarOwner string
-	fingerprint   string
-	SpaceID       string
-	BookingTypeID string
-	BookingPageID string
-	RequestedSlot models4bookius.BookingSlot
+	VerifiedContact *VerifiedContact `json:"-"`
+	personalContact bool
+	emailHold       bool
+	RequestID       string
+	calendar        *calendarConnection
+	calendarOwner   string
+	fingerprint     string
+	SpaceID         string
+	BookingTypeID   string
+	BookingPageID   string
+	RequestedSlot   models4bookius.BookingSlot
 	// UserID is the signed-in Sneat user making the booking, when there is
 	// one. Optional — anonymous visitor bookings remain valid.
 	UserID string
@@ -350,6 +359,22 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 				return err
 			}
 		}
+		var rateRecord record.Record
+		if req.emailHold {
+			rate := dal4bookius.NewBookingTypeLockEntry(spaceID, "confirmation-"+digest(strings.ToLower(req.VisitorEmail)))
+			if err := tx.Get(ctx, rate.Record); err != nil && !record.IsNotFound(err) {
+				return err
+			}
+			if !rate.Data.UpdatedAt.Add(15 * time.Minute).After(now) {
+				rate.Data.Seq = 0
+				rate.Data.UpdatedAt = now
+			}
+			if rate.Data.Seq >= 3 {
+				return validation.NewErrBadRequestFieldValue("booking", "too many booking requests for this contact; try again later")
+			}
+			rate.Data.Seq++
+			rateRecord = rate.Record
+		}
 		if bookingType.Data.PublicHandle != "" {
 			allowed := false
 			duration := req.RequestedSlot.End.Sub(req.RequestedSlot.Start)
@@ -365,7 +390,7 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 			}
 		}
 		var calendarRecord record.Record
-		if req.calendar == nil && bookingType.Data.OwnerUserID != "" {
+		if req.calendar == nil && bookingType.Data.OwnerUserID != "" && !req.emailHold {
 			cr := connectionRecord(req.SpaceID, bookingType.Data.OwnerUserID)
 			if err := tx.Get(ctx, cr); err != nil && !record.IsNotFound(err) {
 				return err
@@ -432,6 +457,15 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 		if target.Data.OccupiedBookings == nil {
 			target.Data.OccupiedBookings = map[string]bool{}
 		}
+		for occupiedID := range target.Data.OccupiedBookings {
+			held := dal4bookius.NewBookingEntry(spaceID, occupiedID)
+			if err := tx.Get(ctx, held.Record); err != nil {
+				return err
+			}
+			if held.Data.State == models4bookius.BookingStateAwaitingConfirmation && !held.Data.HoldUntil.After(now) {
+				delete(target.Data.OccupiedBookings, occupiedID)
+			}
+		}
 		if len(target.Data.OccupiedBookings) >= target.Data.Capacity {
 			return ErrBookingSlotFull
 		}
@@ -442,7 +476,7 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 		entry.Data.BookingTypeID = req.BookingTypeID
 		entry.Data.BookingPageID = req.BookingPageID
 		entry.Data.State = models4bookius.BookingStateConfirmed
-		if req.calendar != nil {
+		if req.calendar != nil && !req.emailHold {
 			entry.Data.State = models4bookius.BookingStatePendingCalendar
 			entry.Data.CalendarEventID = id
 			entry.Data.CalendarGeneration = req.calendar.Generation
@@ -454,6 +488,11 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 				return err
 			}
 		}
+		if req.emailHold {
+			entry.Data.State = models4bookius.BookingStateAwaitingConfirmation
+			entry.Data.HoldUntil = now.Add(15 * time.Minute)
+			entry.Data.VerificationChannel = "email"
+		}
 		entry.Data.RequestedSlot = req.RequestedSlot
 		entry.Data.UserID = req.UserID
 		entry.Data.PartySize = req.PartySize
@@ -464,6 +503,11 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 		entry.Data.Message = req.Message
 		entry.Data.CreatedAt = now
 		entry.Data.UpdatedAt = now
+		if rateRecord != nil {
+			if err := tx.Set(ctx, rateRecord); err != nil {
+				return err
+			}
+		}
 		if err := tx.Insert(ctx, entry.Record); err != nil {
 			return fmt.Errorf("insert booking: %w", err)
 		}
@@ -767,7 +811,7 @@ func (f *Facade) overlappingBooking(
 		}
 		// Half-open [start, end): windows that merely touch do not overlap, so
 		// an 18:00-21:00 hold leaves 21:00 free.
-		return b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End)
+		return (b.State != models4bookius.BookingStateAwaitingConfirmation || b.HoldUntil.After(f.now())) && b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End)
 	})
 	if err != nil {
 		return false, fmt.Errorf("check overlapping bookings: %w", err)

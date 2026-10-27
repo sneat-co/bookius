@@ -21,6 +21,9 @@ func calendarBookingID(req CreateBookingRequest) string {
 	return digest(req.SpaceID + "/" + req.BookingTypeID + "/" + req.RequestID)
 }
 func bookingFingerprint(req CreateBookingRequest) string {
+	if req.personalContact {
+		req.UserID = "" // Personal contact identity is authorized separately from the retry payload.
+	}
 	req.calendar = nil
 	req.calendarOwner = ""
 	req.fingerprint = ""
@@ -51,7 +54,7 @@ func conflictsCalendar(slot models4bookius.BookingSlot, busy []googlecalendar.In
 
 // CreateBooking is shared by anonymous public pages and generic callers, so a
 // connected personal page cannot bypass calendar checks via bookings_create.
-func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (Booking, error) {
+func (f *Facade) createBooking(ctx context.Context, req CreateBookingRequest) (Booking, error) {
 	if e := req.validate(); e != nil {
 		return Booking{}, e
 	}
