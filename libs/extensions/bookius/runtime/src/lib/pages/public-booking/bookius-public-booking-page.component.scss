@@ -146,14 +146,36 @@ button:not(:disabled):hover {
   gap: 5px;
 }
 .calendar-grid button {
+  position: relative;
   padding: 4px;
   border-color: transparent;
   aspect-ratio: 1;
 }
 .calendar-grid .available {
-  background: var(--ion-color-primary-tint);
-  color: var(--ion-color-primary-contrast);
+  background: color-mix(
+    in srgb,
+    var(--ion-color-primary) 10%,
+    var(--ion-background-color, white)
+  );
+  color: var(--ion-text-color, #161a23);
   font-weight: 600;
+}
+.calendar-grid .available:not(.selected):hover {
+  background: color-mix(
+    in srgb,
+    var(--ion-color-primary) 18%,
+    var(--ion-background-color, white)
+  );
+}
+.calendar-grid .today::after {
+  content: '';
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  bottom: 5px;
+  left: calc(50% - 2px);
 }
 .calendar-grid .outside {
   opacity: 0.35;

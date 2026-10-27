@@ -154,6 +154,7 @@
                       type="button"
                       [class.outside]="day.slice(0, 7) !== month"
                       [class.selected]="selectedDate === day"
+                      [class.today]="todayDate() === day"
                       [class.available]="slotsFor(day).length"
                       [disabled]="!slotsFor(day).length"
                       [attr.aria-label]="
@@ -163,6 +164,7 @@
                           : ', no availability')
                       "
                       [attr.aria-pressed]="selectedDate === day"
+                      [attr.aria-current]="todayDate() === day ? 'date' : null"
                       (click)="selectDate(day)"
                     >
                       {{ day.slice(8) }}
@@ -170,7 +172,8 @@
                   }
                 </div>
                 <p class="calendar-hint">
-                  Highlighted dates have available times.
+                  Light dates have available times. Blue is your selected date.
+                  A dot marks today.
                 </p>
               </section>
               <section class="day-times" aria-label="Times for selected day">
