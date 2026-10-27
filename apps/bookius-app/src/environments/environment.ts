@@ -17,13 +17,12 @@ export const bookiusAppEnvironmentConfig: IEnvironmentConfig =
       projectId: 'sneat-eur3-1',
       appId: '1:588648831063:web:303af7e0c5f8a7b10d6b12',
       apiKey: 'AIzaSyCeQu1WC182yD0VHrRm4nHUxVf27fY-MLQ',
-      // authDomain intentionally omitted: appEnvironmentConfig defaults it to the
-      // current origin, so sign-in stays same-origin whether the app is served at
-      // book-online.app, bookius-app.web.app, or a preview channel.
+      // Cloudflare serves the app; Firebase Hosting serves its OAuth helper.
+      authDomain: 'auth.sneat.co',
       messagingSenderId: '588648831063',
       measurementId: 'G-TYBDTV738R',
     },
-    // Full-page redirect sign-in is the robust default for a freshly-deployed
-    // domain. BaseAppComponent completes it via getRedirectResult().
-    signInMethod: 'redirect',
+    // Popup sign-in avoids redirect's cross-origin storage dependency when the
+    // app and Firebase auth helper are hosted on different domains.
+    signInMethod: 'popup',
   });
