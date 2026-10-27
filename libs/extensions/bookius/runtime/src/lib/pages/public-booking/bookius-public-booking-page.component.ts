@@ -142,6 +142,9 @@ export class BookiusPublicBookingPageComponent {
     this.step = 'choose';
     this.load();
   }
+  todayDate() {
+    return dateKey(new Date().toISOString(), this.timezone);
+  }
   changeTimezone(value: string) {
     this.timezone = value;
     if (this.selectedStart)
