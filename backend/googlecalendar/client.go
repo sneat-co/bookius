@@ -17,8 +17,8 @@ import (
 	"time"
 )
 
-var ErrRejected = errors.New("Google Calendar rejected this event request")
-var ErrUnavailable = errors.New("Google Calendar is unavailable; reconnect or retry")
+var ErrRejected = errors.New("google calendar rejected this event request")
+var ErrUnavailable = errors.New("google calendar is unavailable; reconnect or retry")
 var ErrNotFound = errors.New("calendar event not found")
 var ErrConflict = errors.New("calendar event identifier already exists")
 
@@ -213,7 +213,7 @@ func (c *Client) Revoke(ctx context.Context, refresh string) error {
 }
 
 // Never propagate provider response bodies, URLs, codes or credentials into errors/logs.
-func (c *Client) request(ctx context.Context, method, endpoint, access string, body io.Reader, content string, out any) error {
+func (c *Client) request(ctx context.Context, method, endpoint, access string, body io.Reader, content string, out any) (resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	req, e := http.NewRequestWithContext(ctx, method, endpoint, body)
@@ -234,7 +234,11 @@ func (c *Client) request(ctx context.Context, method, endpoint, access string, b
 	if e != nil {
 		return ErrUnavailable
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil && resultErr == nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	if endpoint == "https://oauth2.googleapis.com/revoke" && res.StatusCode == 400 {
 		return nil
 	}
