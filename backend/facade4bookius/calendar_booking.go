@@ -21,7 +21,9 @@ func calendarBookingID(req CreateBookingRequest) string {
 	return digest(req.SpaceID + "/" + req.BookingTypeID + "/" + req.RequestID)
 }
 func bookingFingerprint(req CreateBookingRequest) string {
-	req.UserID = "" // Server-derived identity is authorized separately from the retry payload.
+	if req.personalContact {
+		req.UserID = "" // Personal contact identity is authorized separately from the retry payload.
+	}
 	req.calendar = nil
 	req.calendarOwner = ""
 	req.fingerprint = ""

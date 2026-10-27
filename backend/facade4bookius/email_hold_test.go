@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
+	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
 )
 
@@ -456,5 +457,44 @@ func TestAnonymousContactReservationLimitAndReplay(t *testing.T) {
 	*now = now.Add(16 * time.Minute)
 	if _, e := f.CreateBooking(ctx, fourth); e != nil {
 		t.Fatalf("bounded window never resets %v", e)
+	}
+}
+
+func TestNonpersonalRetryPreservesPredeploymentIdentityFingerprint(t *testing.T) {
+	now := time.Date(2026, 10, 27, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+	typ, err := f.CreateBookingType(ctx, bookingTypeRequest("legacy-table"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := bookingRequest(typ.ID, "Visitor", now.Add(time.Hour))
+	req.UserID = "existing-user"
+	req.RequestID = strings.Repeat("legacy", 8)
+	// This is the deployed pre-confirmation hash: UID remains part of the payload.
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persistedHash := digest(string(encoded))
+	first, err := f.CreateBooking(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := dal4bookius.NewBookingEntry(first.SpaceID, first.ID)
+	if err = f.db.Get(ctx, entry.Record); err != nil {
+		t.Fatal(err)
+	}
+	entry.Data.RequestFingerprint = persistedHash
+	if err = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error { return tx.Set(ctx, entry.Record) }); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := f.CreateBooking(ctx, req)
+	if err != nil || replay.ID != first.ID {
+		t.Fatalf("pre-deployment retry rejected: %+v %v", replay, err)
+	}
+	req.UserID = "other-user"
+	if _, err = f.CreateBooking(ctx, req); !errors.Is(err, ErrCalendarAuth) {
+		t.Fatalf("different legacy identity accepted: %v", err)
 	}
 }

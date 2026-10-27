@@ -30,6 +30,7 @@ func (f *Facade) createEmailHold(ctx context.Context, req CreateBookingRequest) 
 	if t.PublicHandle == "" {
 		return f.createBooking(ctx, req)
 	}
+	req.personalContact = true
 	req.VisitorEmail = strings.ToLower(strings.TrimSpace(req.VisitorEmail))
 	if !validCalendarEmail(req.VisitorEmail) {
 		return Booking{}, validation.NewErrBadRequestFieldValue("visitorEmail", "use a valid email address")

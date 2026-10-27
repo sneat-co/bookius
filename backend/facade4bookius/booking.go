@@ -245,6 +245,7 @@ type VerifiedContact struct {
 
 type CreateBookingRequest struct {
 	VerifiedContact *VerifiedContact `json:"-"`
+	personalContact bool
 	emailHold       bool
 	RequestID       string
 	calendar        *calendarConnection
