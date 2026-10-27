@@ -117,7 +117,8 @@ import {
           </ion-list>
           <p>
             Publishing replaces available slots. An empty list closes
-            availability; existing bookings remain confirmed.
+            availability; existing bookings remain confirmed. Expired times are
+            omitted when publishing.
           </p>
           <ion-button
             type="submit"
@@ -265,7 +266,9 @@ export class BookiusBookingSetupPageComponent {
         displayName: this.displayName,
         durationMinutes: Number(this.durationMinutes),
         timezone: this.timezone,
-        slots: this.slots(),
+        slots: this.slots().filter(
+          (slot) => Date.parse(slot.start) > Date.now(),
+        ),
       })
       .subscribe({
         next: (result) => {
