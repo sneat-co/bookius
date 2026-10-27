@@ -32,6 +32,7 @@
     "@sneat/extension-bookius-contract": "0.5.0",
     "@sneat/extension-calendarius-contract": "0.27.8",
     "@sneat/extension-contactus-contract": "0.12.11",
+    "@sneat/extension-media-contract": "0.1.1",
     "@sneat/grid": "0.27.43",
     "@sneat/logging": "0.27.43",
     "@sneat/random": "0.0.4",
