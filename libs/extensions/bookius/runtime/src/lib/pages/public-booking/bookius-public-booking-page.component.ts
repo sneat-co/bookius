@@ -1,5 +1,4 @@
-import { DatePipe } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import {
@@ -7,10 +6,6 @@ import {
   IonContent,
   IonHeader,
   IonInput,
-  IonItem,
-  IonList,
-  IonRadio,
-  IonRadioGroup,
   IonSpinner,
   IonTextarea,
   IonTitle,
@@ -22,131 +17,37 @@ import {
   PublicPage,
   PublicSlot,
 } from '../../services/public-booking.service';
-
+import {
+  addDays,
+  BookingDay,
+  BookingView,
+  dateKey,
+  groupSlots,
+  localMinutes,
+  monthDays,
+  weekDays,
+} from './booking-calendar';
 @Component({
   selector: 'bookius-public-booking-page',
   imports: [
-    DatePipe,
     FormsModule,
     IonButton,
     IonContent,
     IonHeader,
     IonInput,
-    IonItem,
-    IonList,
-    IonRadio,
-    IonRadioGroup,
     IonSpinner,
     IonTextarea,
     IonTitle,
     IonToolbar,
   ],
-  template: ` <ion-header
-      ><ion-toolbar
-        ><ion-title>Book a meeting</ion-title></ion-toolbar
-      ></ion-header
-    >
-    <ion-content class="ion-padding">
-      <main style="max-width: 42rem; margin: auto">
-        @if (loading()) {
-          <p><ion-spinner /> Loading availability…</p>
-        }
-        @if (error()) {
-          <p role="alert">{{ error() }}</p>
-        }
-        @if (confirmed(); as booking) {
-          <h1>Booking confirmed</h1>
-          <p>Your meeting with {{ page()?.displayName }} is booked.</p>
-          <p>
-            {{ booking.requestedSlot.start | date: 'fullDate' }} ·
-            {{ booking.requestedSlot.start | date: 'shortTime' }}–{{
-              booking.requestedSlot.end | date: 'shortTime'
-            }}
-            ({{ localTimezone }})
-          </p>
-          <p>Reference: {{ booking.id }}</p>
-          <p>Please save these details. No email invitation has been sent.</p>
-        } @else if (page(); as profile) {
-          <h1>Meet {{ profile.displayName }}</h1>
-          <p>
-            {{ profile.durationMinutes }} minutes. Times shown in
-            {{ localTimezone }}.
-          </p>
-          @if (!profile.slots.length) {
-            <p>No available slots right now. Please check back later.</p>
-          } @else {
-            <form #form="ngForm" (ngSubmit)="submit()">
-              <h2>Choose a time</h2>
-              <ion-radio-group name="slot" [(ngModel)]="selectedStart" required>
-                <ion-list>
-                  @for (slot of profile.slots; track slot.start) {
-                    <ion-item
-                      ><ion-radio [value]="slot.start"
-                        >{{ slot.start | date: 'EEE, d MMM y' }} ·
-                        {{ slot.start | date: 'shortTime' }}–{{
-                          slot.end | date: 'shortTime'
-                        }}</ion-radio
-                      ></ion-item
-                    >
-                  }
-                </ion-list>
-              </ion-radio-group>
-              <h2>Your details</h2>
-              <ion-input
-                label="Name"
-                labelPlacement="stacked"
-                name="name"
-                autocomplete="name"
-                [(ngModel)]="visitorName"
-                required
-                maxlength="120"
-              />
-              <ion-input
-                label="Email"
-                labelPlacement="stacked"
-                name="email"
-                type="email"
-                autocomplete="email"
-                [(ngModel)]="visitorEmail"
-                required
-                email
-                maxlength="254"
-              />
-              <ion-input
-                label="Topic"
-                labelPlacement="stacked"
-                name="subject"
-                [(ngModel)]="subject"
-                maxlength="300"
-              />
-              <ion-textarea
-                label="Context (optional)"
-                labelPlacement="stacked"
-                name="message"
-                [(ngModel)]="message"
-                maxlength="4000"
-              />
-              <ion-button
-                type="submit"
-                expand="block"
-                [disabled]="form.invalid || !selectedStart || submitting()"
-              >
-                @if (submitting()) {
-                  <ion-spinner />
-                }
-                Confirm booking</ion-button
-              >
-            </form>
-          }
-        } @else if (!loading()) {
-          <ion-button (click)="load()">Try again</ion-button>
-        }
-      </main>
-    </ion-content>`,
+  templateUrl: './bookius-public-booking-page.component.html',
+  styleUrl: './bookius-public-booking-page.component.scss',
 })
 export class BookiusPublicBookingPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly api = inject(PublicBookingService);
+  private loadVersion = 0;
+  private readonly content = viewChild(IonContent);
   readonly page = signal<PublicPage | undefined>(undefined);
   readonly loading = signal(false);
   readonly submitting = signal(false);
@@ -154,6 +55,30 @@ export class BookiusPublicBookingPageComponent {
   readonly confirmed = signal<PublicBooking | undefined>(undefined);
   readonly localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   readonly handle = this.route.snapshot.paramMap.get('handle') || '';
+  readonly weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  readonly views: { id: BookingView; label: string }[] = [
+    { id: 'month', label: 'Month' },
+    { id: 'days', label: 'Next days' },
+    { id: 'week', label: 'Week' },
+  ];
+  readonly timezoneOptions = [
+    ...new Set([
+      this.localTimezone,
+      'Europe/Dublin',
+      'UTC',
+      ...((
+        Intl as unknown as { supportedValuesOf?: (key: string) => string[] }
+      ).supportedValuesOf?.('timeZone') ?? []),
+    ]),
+  ];
+  timezone = this.localTimezone;
+  duration = 20;
+  view: BookingView = 'month';
+  step: 'choose' | 'details' = 'choose';
+  selectedDate = '';
+  month = '';
+  week = '';
+  daysOffset = 0;
   subject =
     this.route.snapshot.queryParamMap.get('topic') ||
     this.route.snapshot.queryParamMap.get('subject') ||
@@ -165,15 +90,35 @@ export class BookiusPublicBookingPageComponent {
   constructor() {
     this.load();
   }
-  load() {
+  load(preserveError = false) {
+    const version = ++this.loadVersion;
     this.loading.set(true);
-    this.error.set('');
-    this.api.get(this.handle).subscribe({
+    if (!preserveError) this.error.set('');
+    this.api.get(this.handle, this.duration).subscribe({
       next: (page) => {
+        if (version !== this.loadVersion) return;
         this.page.set(page);
+        this.duration = page.durationMinutes;
         this.loading.set(false);
+        if (
+          this.selectedStart &&
+          !page.slots.some((s) => s.start === this.selectedStart)
+        )
+          this.selectedStart = '';
+        if (!this.selectedDate)
+          this.selectedDate =
+            this.days()[0]?.key ??
+            dateKey(new Date().toISOString(), this.timezone);
+        if (!this.month) this.month = this.selectedDate.slice(0, 7);
+        if (!this.week) this.week = this.selectedDate;
+        this.daysOffset = Math.min(
+          this.daysOffset,
+          Math.max(0, Math.floor((this.days().length - 1) / 3) * 3),
+        );
       },
       error: () => {
+        if (version !== this.loadVersion) return;
+        this.duration = this.page()?.durationMinutes ?? this.duration;
         this.error.set(
           'This booking page is unavailable. Please check the link or try again later.',
         );
@@ -181,12 +126,135 @@ export class BookiusPublicBookingPageComponent {
       },
     });
   }
-  submit() {
-    const slot: PublicSlot | undefined = this.page()?.slots.find(
-      (s) => s.start === this.selectedStart,
+  changeDuration(value: number) {
+    this.duration = Number(value);
+    this.selectedStart = '';
+    this.step = 'choose';
+    this.load();
+  }
+  changeTimezone(value: string) {
+    this.timezone = value;
+    if (this.selectedStart)
+      this.selectedDate = dateKey(this.selectedStart, value);
+    this.month = this.selectedDate.slice(0, 7);
+    this.week = this.selectedDate;
+    this.daysOffset = 0;
+  }
+  setView(view: BookingView) {
+    this.view = view;
+    this.month = this.selectedDate.slice(0, 7);
+    this.week = this.selectedDate;
+    const index = this.days().findIndex((day) => day.key === this.selectedDate);
+    this.daysOffset = index < 0 ? 0 : Math.floor(index / 3) * 3;
+  }
+  private groupedSlots?: PublicSlot[];
+  private groupedTimezone = '';
+  private groupedDays: BookingDay[] = [];
+  days() {
+    const slots = this.page()?.slots;
+    if (slots !== this.groupedSlots || this.timezone !== this.groupedTimezone) {
+      this.groupedSlots = slots;
+      this.groupedTimezone = this.timezone;
+      this.groupedDays = groupSlots(slots ?? [], this.timezone);
+    }
+    return this.groupedDays;
+  }
+  slotsFor(key: string) {
+    return this.days().find((day) => day.key === key)?.slots ?? [];
+  }
+  calendarDays() {
+    return monthDays(this.month);
+  }
+  weeklyDays() {
+    return weekDays(this.week || this.selectedDate);
+  }
+  nextDays() {
+    return this.days().slice(this.daysOffset, this.daysOffset + 3);
+  }
+  changeMonth(delta: number) {
+    const date = new Date(`${this.month}-01T12:00:00Z`);
+    date.setUTCMonth(date.getUTCMonth() + delta);
+    this.month = date.toISOString().slice(0, 7);
+  }
+  changeWeek(delta: number) {
+    this.week = addDays(this.week, delta * 7);
+  }
+  selectDate(key: string) {
+    this.selectedDate = key;
+  }
+  chooseSlot(slot: PublicSlot) {
+    if (this.loading()) return;
+    this.selectedStart = slot.start;
+    this.selectedDate = dateKey(slot.start, this.timezone);
+    this.step = 'details';
+    this.error.set('');
+    void this.content()?.scrollToTop(150);
+  }
+  backToTimes() {
+    this.step = 'choose';
+    void this.content()?.scrollToTop(150);
+  }
+  selectedSlot() {
+    return this.page()?.slots.find((s) => s.start === this.selectedStart);
+  }
+  dayLabel(key: string, long = false) {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: 'UTC',
+      weekday: long ? 'long' : 'short',
+      month: long ? 'long' : 'short',
+      day: 'numeric',
+    }).format(new Date(`${key}T12:00:00Z`));
+  }
+  monthLabel() {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: 'UTC',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(`${this.month}-01T12:00:00Z`));
+  }
+  timeLabel(value: string) {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: this.timezone,
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(value));
+  }
+  slotLabel(slot: PublicSlot) {
+    return `${this.dayLabel(dateKey(slot.start, this.timezone), true)}, ${this.timeLabel(slot.start)}–${this.timeLabel(slot.end)}`;
+  }
+  timelineHours() {
+    const slots = this.weeklyDays().flatMap((key) => this.slotsFor(key));
+    const hours = new Set<number>();
+    for (const slot of slots) {
+      const start = localMinutes(slot.start, this.timezone);
+      const length = (Date.parse(slot.end) - Date.parse(slot.start)) / 60000;
+      for (
+        let hour = Math.floor(start / 60);
+        hour * 60 < start + length;
+        hour++
+      )
+        hours.add(hour);
+    }
+    return hours.size ? [...hours].sort((a, b) => a - b) : [9];
+  }
+  slotTop(slot: PublicSlot) {
+    const minutes = localMinutes(slot.start, this.timezone);
+    return (
+      this.timelineHours().indexOf(Math.floor(minutes / 60)) * 270 +
+      (minutes % 60) * 4.5
     );
+  }
+  slotHeight() {
+    return Math.max(44, this.duration * 4.5 - 1);
+  }
+  hourLabel(hour: number) {
+    return `${String(hour).padStart(2, '0')}:00`;
+  }
+  submit() {
+    const slot = this.selectedSlot();
     if (
       !slot ||
+      this.loading() ||
       this.submitting() ||
       !this.visitorName.trim() ||
       !this.visitorEmail.trim()
@@ -211,10 +279,11 @@ export class BookiusPublicBookingPageComponent {
         error: () => {
           this.submitting.set(false);
           this.selectedStart = '';
-          this.load();
+          this.step = 'choose';
           this.error.set(
-            'Booking could not be confirmed. The slot may have been taken. Choose an available time and try again.',
+            'Booking could not be confirmed. The slot may have been taken. Choose an available time and try again. Your details are saved.',
           );
+          this.load(true);
         },
       });
   }
