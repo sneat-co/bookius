@@ -43,7 +43,7 @@ export interface PublicBooking {
   requestedSlot: PublicSlot;
 }
 export interface OwnerBooking {
- emailRetryNeedsAcknowledgement?: boolean;
+  emailRetryNeedsAcknowledgement?: boolean;
   confirmationEmail?: string;
   state: string;
   ID: string;
@@ -56,12 +56,19 @@ export interface OwnerBooking {
 @Injectable({ providedIn: 'root' })
 export class PublicBookingService {
   private readonly api = inject(SneatApiService);
-  private get auth(){try{return getAuth()}catch{return undefined}}
+  private get auth() {
+    try {
+      return getAuth();
+    } catch {
+      return undefined;
+    }
+  }
   private authenticated<T>(endpoint: string, body: unknown) {
-    if (!this.auth) return this.api.post<T>(endpoint, body);
-    return defer(() => from(this.auth!.authStateReady())).pipe(
+    const auth = this.auth;
+    if (!auth) return this.api.post<T>(endpoint, body);
+    return defer(() => from(auth.authStateReady())).pipe(
       switchMap(() =>
-        from(this.auth!.currentUser?.getIdToken() || Promise.resolve('')),
+        from(auth.currentUser?.getIdToken() || Promise.resolve('')),
       ),
       switchMap((token) => {
         if (token) this.api.setApiAuthToken(token);
@@ -157,14 +164,15 @@ export class PublicBookingService {
     subject: string;
     message: string;
   }) {
-    if (!this.auth)
+    const auth = this.auth;
+    if (!auth)
       return this.api.postAsAnonymous<PublicBooking>(
         'bookius/public_booking_create',
         request,
       );
-    return defer(() => from(this.auth!.authStateReady())).pipe(
+    return defer(() => from(auth.authStateReady())).pipe(
       switchMap(() => {
-        const user = this.auth!.currentUser;
+        const user = auth.currentUser;
         if (!user)
           return this.api.postAsAnonymous<PublicBooking>(
             'bookius/public_booking_create',
