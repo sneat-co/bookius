@@ -269,4 +269,58 @@ describe('public booking', () => {
     expect(c.subject).toBe('Project demo');
     expect(c.message).toBe('Existing project');
   });
+  it.each([15, 60])(
+    'recovers the actual %i minute confirmation independently of chooser defaults',
+    (minutes) => {
+      const bookedSlot = {
+        ...slot,
+        end: new Date(Date.parse(slot.start) + minutes * 60000).toISOString(),
+      };
+      sessionStorage.setItem(
+        'bookius-pending:alex',
+        JSON.stringify({
+          requestID: 'a'.repeat(64),
+          handle: 'alex',
+          requestedSlot: bookedSlot,
+          visitorName: 'Guest',
+          visitorEmail: 'guest@example.com',
+          subject: 'Demo',
+          message: 'Context',
+        }),
+      );
+      const c = component({
+        get: vi.fn(() => of(page)),
+        book: vi.fn(() =>
+          of({
+            id: 'recovered',
+            state: 'confirmed',
+            requestedSlot: bookedSlot,
+          }),
+        ),
+      });
+      expect(c.duration).toBe(20);
+      expect(c.confirmedDuration()).toBe(minutes);
+    },
+  );
+  it('allows correcting a definitively rejected attendee without reusing its poisoned request', () => {
+    const book = vi
+      .fn<PublicBookingService['book']>()
+      .mockReturnValueOnce(throwError(() => ({ status: 400 })))
+      .mockReturnValueOnce(
+        of({ id: 'accepted', state: 'confirmed', requestedSlot: slot }),
+      );
+    const c = component({ get: vi.fn(() => of(page)), book });
+    c.selectedStart = slot.start;
+    c.visitorName = 'Guest';
+    c.visitorEmail = 'x@';
+    c.submit();
+    expect(c.hasRetryRequest()).toBe(false);
+    c.visitorEmail = 'valid@example.com';
+    c.selectedStart = slot.start;
+    c.submit();
+    expect(book.mock.calls[1][0].visitorEmail).toBe('valid@example.com');
+    expect(book.mock.calls[1][0].requestID).not.toBe(
+      book.mock.calls[0][0].requestID,
+    );
+  });
 });

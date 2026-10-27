@@ -84,7 +84,7 @@ func (h Handler) googleCalendar(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case GoogleCalendarFinishPath:
-		e = f.FinishGoogleCalendar(r.Context(), owner, body.State, body.Binding)
+		e = f.FinishGoogleCalendar(r.Context(), owner, body.Handle, typ.SpaceID, body.State, body.Binding)
 	case GoogleCalendarStatusPath:
 		var status facade4bookius.CalendarStatus
 		status, e = f.GoogleCalendarStatus(r.Context(), owner, body.Handle)

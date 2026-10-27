@@ -38,7 +38,7 @@
           <p>Your meeting with {{ page()?.displayName }} is booked.</p>
         }
         <h2>{{ slotLabel(booking.requestedSlot) }}</h2>
-        <p>{{ timezone }} · {{ duration }} minutes</p>
+        <p>{{ timezone }} · {{ confirmedDuration() }} minutes</p>
         <p>Reference: {{ booking.id }}</p>
         @if (booking.calendarInvitations) {
           <p>

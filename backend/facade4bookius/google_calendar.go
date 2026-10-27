@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -275,7 +276,7 @@ func googleCalendarReturn(saved googleOAuthState, state string, failed bool) str
 	return target + "&googleState=" + url.QueryEscape(state)
 }
 
-func (f *Facade) FinishGoogleCalendar(ctx context.Context, owner, state, binding string) error {
+func (f *Facade) FinishGoogleCalendar(ctx context.Context, owner, expectedHandle, expectedSpace, state, binding string) error {
 	if !f.calendarConfigured() || len(state) != 43 {
 		return ErrCalendarAuth
 	}
@@ -285,7 +286,7 @@ func (f *Facade) FinishGoogleCalendar(ctx context.Context, owner, state, binding
 			return ErrCalendarAuth
 		}
 		v := r.Data().(*googleOAuthState)
-		if v.Owner != owner || subtle.ConstantTimeCompare([]byte(v.BindingHash), []byte(digest(binding))) != 1 || !v.Consumed || v.Finished || !v.ExpiresAt.After(f.now()) || len(v.EncryptedToken) == 0 {
+		if v.Owner != owner || v.Handle != expectedHandle || v.SpaceID != expectedSpace || subtle.ConstantTimeCompare([]byte(v.BindingHash), []byte(digest(binding))) != 1 || !v.Consumed || v.Finished || !v.ExpiresAt.After(f.now()) || len(v.EncryptedToken) == 0 {
 			return ErrCalendarAuth
 		}
 		cr := connectionRecord(v.SpaceID, owner)
@@ -463,7 +464,28 @@ func (f *Facade) DisconnectGoogleCalendar(ctx context.Context, owner, handle str
 	})
 }
 func validCalendarEmail(value string) bool {
-	return len(value) < 255 && strings.Contains(value, "@") && !strings.ContainsAny(value, "\r\n<>,; ")
+	if len(value) > 254 || strings.ContainsAny(value, "\r\n<>,; ") {
+		return false
+	}
+	parsed, e := mail.ParseAddress(value)
+	if e != nil || parsed.Address != value {
+		return false
+	}
+	parts := strings.Split(value, "@")
+	if len(parts) != 2 || len(parts[0]) == 0 || len(parts[0]) > 64 || len(parts[1]) == 0 || len(parts[1]) > 253 || !strings.Contains(parts[1], ".") {
+		return false
+	}
+	for _, label := range strings.Split(parts[1], ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (f *Facade) OwnerPublicPageType(ctx context.Context, owner, handle string) (BookingType, error) {

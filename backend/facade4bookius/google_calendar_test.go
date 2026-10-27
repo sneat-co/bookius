@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/dal-go/dalgo/dal"
+	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/googlecalendar"
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	"net/url"
@@ -28,6 +30,7 @@ func (testCipher) Open(b, a []byte) ([]byte, error) {
 }
 
 type calendarFake struct {
+	rejected bool
 	googlecalendar.Provider
 	mu         sync.Mutex
 	busy       []googlecalendar.Interval
@@ -68,6 +71,9 @@ func (p *calendarFake) Busy(context.Context, string, []string, time.Time, time.T
 func (p *calendarFake) Insert(_ context.Context, _, _ string, e googlecalendar.Event) (googlecalendar.Event, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.rejected {
+		return googlecalendar.Event{}, googlecalendar.ErrRejected
+	}
 	if _, ok := p.events[e.ID]; ok {
 		return googlecalendar.Event{}, googlecalendar.ErrConflict
 	}
@@ -122,7 +128,7 @@ func connectCalendar(t *testing.T, f *Facade) {
 	if !strings.Contains(target, "/space/personal/space-1/personal-booking?") {
 		t.Fatalf("callback route %s", target)
 	}
-	if e = f.FinishGoogleCalendar(ctx, "owner", state, binding); e != nil {
+	if e = f.FinishGoogleCalendar(ctx, "owner", "alex", "space-1", state, binding); e != nil {
 		t.Fatal(e)
 	}
 	if e = f.SelectGoogleCalendars(ctx, "owner", "alex", "primary-id", []string{"primary-id"}); e != nil {
@@ -215,14 +221,14 @@ func TestGoogleOAuthStateExpiryReplayAndBindings(t *testing.T) {
 	if _, e := f.GoogleCalendarCallback(ctx, state, "code"); e == nil {
 		t.Fatal("callback replay")
 	}
-	if e := f.FinishGoogleCalendar(ctx, "stranger", state, binding); e == nil {
+	if e := f.FinishGoogleCalendar(ctx, "stranger", "alex", "space-1", state, binding); e == nil {
 		t.Fatal("wrong user")
 	}
-	if e := f.FinishGoogleCalendar(ctx, "owner", state, strings.Repeat("e", 64)); e == nil {
+	if e := f.FinishGoogleCalendar(ctx, "owner", "alex", "space-1", state, strings.Repeat("e", 64)); e == nil {
 		t.Fatal("wrong browser")
 	}
 	*now = now.Add(11 * time.Minute)
-	if e := f.FinishGoogleCalendar(ctx, "owner", state, binding); e == nil {
+	if e := f.FinishGoogleCalendar(ctx, "owner", "alex", "space-1", state, binding); e == nil {
 		t.Fatal("expired finish")
 	}
 	target, _ = f.StartGoogleCalendar(ctx, "owner", "alex", binding, "personal")
@@ -287,7 +293,7 @@ func TestGoogleReconnectPendingPreservesGeneration(t *testing.T) {
 	u, _ := url.Parse(target)
 	state := u.Query().Get("state")
 	_, _ = f.GoogleCalendarCallback(context.Background(), state, "code")
-	if e := f.FinishGoogleCalendar(context.Background(), "owner", state, binding); e != nil {
+	if e := f.FinishGoogleCalendar(context.Background(), "owner", "alex", "space-1", state, binding); e != nil {
 		t.Fatal(e)
 	}
 	after, _ := f.loadConnection(context.Background(), "space-1", "owner")
@@ -414,11 +420,87 @@ func TestGoogleStaleOAuthFinishCannotRestoreDisconnectedGrant(t *testing.T) {
 	if e = f.DisconnectGoogleCalendar(ctx, "owner", "alex"); e != nil {
 		t.Fatal(e)
 	}
-	if e = f.FinishGoogleCalendar(ctx, "owner", state, binding); e == nil {
+	if e = f.FinishGoogleCalendar(ctx, "owner", "alex", "space-1", state, binding); e == nil {
 		t.Fatal("stale callback restored revoked connection")
 	}
 	connection, _ := f.loadConnection(ctx, "space-1", "owner")
 	if connection.Subject != "" {
 		t.Fatal("disconnected grant restored")
+	}
+}
+
+func TestGoogleMalformedEmailCannotReserveOrWedgeConnection(t *testing.T) {
+	f, p, _, req := calendarFixture(t)
+	ctx := context.Background()
+	for _, email := range []string{"@", "x@", "a@@b", "a@-bad.example", "Name <good@example.com>", "a@localhost", "a@bad..example"} {
+		req.VisitorEmail = email
+		if _, e := f.CreateBooking(ctx, req); e == nil {
+			t.Fatalf("accepted %q", email)
+		}
+	}
+	c, _ := f.loadConnection(ctx, "space-1", "owner")
+	bookings, _ := f.OwnerBookings(ctx, "owner", "alex")
+	if c.Pending != 0 || len(bookings) != 0 || p.inserted != 0 {
+		t.Fatalf("malformed email reserved pending=%d bookings=%d inserts=%d", c.Pending, len(bookings), p.inserted)
+	}
+}
+func TestGoogleDefinitiveFirstInsertRejectionReleasesReservation(t *testing.T) {
+	f, p, _, req := calendarFixture(t)
+	p.rejected = true
+	b, e := f.CreateBooking(context.Background(), req)
+	if e != nil || b.State != models4bookius.BookingStateCancelled {
+		t.Fatalf("rejected event left pending %+v %v", b, e)
+	}
+	c, _ := f.loadConnection(context.Background(), "space-1", "owner")
+	page, e := f.GetPublicPage(context.Background(), "alex", 60)
+	if c.Pending != 0 || e != nil || len(page.Slots) != 1 {
+		t.Fatalf("rejection did not release pending=%d page=%+v err=%v", c.Pending, page, e)
+	}
+}
+func TestGoogleFinishMatchesAuthorizedHandleAndSpace(t *testing.T) {
+	f, _, _, _ := calendarFixture(t)
+	ctx := context.Background()
+	binding := strings.Repeat("f", 64)
+	target, _ := f.StartGoogleCalendar(ctx, "owner", "alex", binding, "personal")
+	u, _ := url.Parse(target)
+	state := u.Query().Get("state")
+	_, _ = f.GoogleCalendarCallback(ctx, state, "code")
+	for _, pair := range [][2]string{{"other", "space-1"}, {"alex", "other-space"}} {
+		if e := f.FinishGoogleCalendar(ctx, "owner", pair[0], pair[1], state, binding); e == nil {
+			t.Fatal("OAuth state attached outside authorized handle/space")
+		}
+	}
+	if e := f.FinishGoogleCalendar(ctx, "owner", "alex", "space-1", state, binding); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestGoogleLaterRejectionCannotReleasePriorUncertainAttempt(t *testing.T) {
+	f, p, _, req := calendarFixture(t)
+	ctx := context.Background()
+	c, _ := f.loadConnection(ctx, "space-1", "owner")
+	req.calendar = c
+	req.calendarOwner = "owner"
+	req.fingerprint = bookingFingerprint(req)
+	b, e := f.reserveBooking(ctx, req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	entry := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
+	if e = f.db.Get(ctx, entry.Record); e != nil {
+		t.Fatal(e)
+	}
+	entry.Data.CalendarAttempted = true
+	if e = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error { return tx.Set(ctx, entry.Record) }); e != nil {
+		t.Fatal(e)
+	}
+	p.rejected = true
+	b, e = f.CreateBooking(ctx, req)
+	if e != nil || b.State != models4bookius.BookingStatePendingCalendar {
+		t.Fatalf("prior uncertain attempt released %+v %v", b, e)
+	}
+	c, _ = f.loadConnection(ctx, "space-1", "owner")
+	if c.Pending != 1 {
+		t.Fatal("prior uncertainty lost occupancy")
 	}
 }

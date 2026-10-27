@@ -101,3 +101,19 @@ func TestUnverifiedGoogleAccountRejected(t *testing.T) {
 		t.Fatal("unverified host identity")
 	}
 }
+
+func TestInsertClassifiesDefinitiveRejectionsSeparatelyFromUncertainty(t *testing.T) {
+	for _, status := range []int{400, 401, 403, 404, 410, 422, 409, 429, 500, 503} {
+		c := &Client{HTTP: &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		})}}
+		_, e := c.Insert(context.Background(), "access", "calendar", Event{})
+		definitive := status == 400 || status == 401 || status == 403 || status == 404 || status == 410 || status == 422
+		if definitive && e != ErrRejected {
+			t.Fatalf("status%d not definitive: %v", status, e)
+		}
+		if !definitive && e == ErrRejected {
+			t.Fatalf("status%d uncertainty released", status)
+		}
+	}
+}

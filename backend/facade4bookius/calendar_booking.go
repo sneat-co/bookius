@@ -14,6 +14,7 @@ import (
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/googlecalendar"
 	"github.com/sneat-co/bookius/backend/models4bookius"
+	"github.com/strongo/validation"
 )
 
 func calendarBookingID(req CreateBookingRequest) string {
@@ -68,8 +69,11 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 	if c.Subject == "" {
 		return f.reserveBooking(ctx, req)
 	}
-	if len(req.RequestID) < 32 || len(req.RequestID) > 200 || !validCalendarEmail(req.VisitorEmail) {
-		return Booking{}, ErrCalendarAuth
+	if len(req.RequestID) < 32 || len(req.RequestID) > 200 {
+		return Booking{}, validation.NewErrBadRequestFieldValue("requestID", "use a private random retry identifier")
+	}
+	if !validCalendarEmail(req.VisitorEmail) {
+		return Booking{}, validation.NewErrBadRequestFieldValue("visitorEmail", "use a valid email address")
 	}
 	req.calendar = c
 	req.calendarOwner = typ.OwnerUserID
@@ -184,6 +188,9 @@ func (f *Facade) reconcileCalendarBooking(ctx context.Context, b Booking, c *cal
 			return b, nil
 		}
 		event, e = f.googleCalendar.Provider.Insert(ctx, access, b.CalendarID, want)
+		if errors.Is(e, googlecalendar.ErrRejected) && !b.CalendarAttempted {
+			return f.finishCalendarBooking(ctx, b, false)
+		}
 		// A timeout or 409 is never proof of an event. GET its deterministic ID and
 		// verify ownership, slot and both attendees before committing confirmation.
 		if e != nil {

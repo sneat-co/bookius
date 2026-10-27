@@ -229,6 +229,12 @@ export class BookiusPublicBookingPageComponent {
       minute: '2-digit',
     }).format(new Date(value));
   }
+  confirmedDuration() {
+    const slot = this.confirmed()?.requestedSlot;
+    return slot
+      ? Math.round((Date.parse(slot.end) - Date.parse(slot.start)) / 60000)
+      : 0;
+  }
   slotLabel(slot: PublicSlot) {
     return `${this.dayLabel(dateKey(slot.start, this.timezone), true)}, ${this.timeLabel(slot.start)}–${this.timeLabel(slot.end)}`;
   }

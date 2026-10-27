@@ -35,6 +35,7 @@ export interface PublicBooking {
   requestedSlot: PublicSlot;
 }
 export interface OwnerBooking {
+  state: string;
   ID: string;
   visitorName: string;
   visitorEmail: string;

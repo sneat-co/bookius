@@ -152,6 +152,7 @@ import {
                   {{ booking.requestedSlot.start | date: 'medium' }} ·
                   {{ booking.visitorName }}
                 </h3>
+                <p>Status: {{ booking.state }}</p>
                 <p>{{ booking.visitorEmail }}</p>
                 <p>{{ booking.subject }}</p>
                 <p>{{ booking.message }}</p>

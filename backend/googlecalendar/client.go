@@ -17,6 +17,7 @@ import (
 	"time"
 )
 
+var ErrRejected = errors.New("Google Calendar rejected this event request")
 var ErrUnavailable = errors.New("Google Calendar is unavailable; reconnect or retry")
 var ErrNotFound = errors.New("calendar event not found")
 var ErrConflict = errors.New("calendar event identifier already exists")
@@ -236,6 +237,15 @@ func (c *Client) request(ctx context.Context, method, endpoint, access string, b
 	defer res.Body.Close()
 	if endpoint == "https://oauth2.googleapis.com/revoke" && res.StatusCode == 400 {
 		return nil
+	}
+	if method == http.MethodPost && strings.HasPrefix(endpoint, "https://www.googleapis.com/calendar/v3/calendars/") {
+		switch res.StatusCode {
+		case 400, 401, 403, 404, 410, 422:
+			return ErrRejected
+		}
+	}
+	if res.StatusCode == 400 {
+		return ErrRejected
 	}
 	if res.StatusCode == 404 {
 		return ErrNotFound
