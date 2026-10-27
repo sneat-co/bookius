@@ -9,6 +9,7 @@ import (
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	"github.com/strongo/validation"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -38,6 +39,7 @@ type PublishPublicPageRequest struct {
 }
 
 type PublicPage struct {
+	DurationOptions []int                        `json:"durationOptions"`
 	Handle          string                       `json:"handle"`
 	DisplayName     string                       `json:"displayName"`
 	DurationMinutes int                          `json:"durationMinutes"`
@@ -133,17 +135,24 @@ func (f *Facade) publicType(ctx context.Context, handle string) (BookingType, er
 	}
 	return typ, nil
 }
-func (f *Facade) GetPublicPage(ctx context.Context, handle string) (PublicPage, error) {
+func (f *Facade) GetPublicPage(ctx context.Context, handle string, requestedDuration ...int) (PublicPage, error) {
 	typ, err := f.publicType(ctx, handle)
 	if err != nil {
 		return PublicPage{}, err
 	}
-	page := PublicPage{Handle: handle, DisplayName: typ.Title, DurationMinutes: typ.DurationMinutes, Timezone: typ.Timezone, Slots: []models4bookius.BookingSlot{}}
+	duration := typ.DurationMinutes
+	if len(requestedDuration) > 0 && requestedDuration[0] != 0 {
+		duration = requestedDuration[0]
+	}
+	if !publicDurationAllowed(typ.BookingTypeDbo, duration) {
+		return PublicPage{}, validation.NewErrBadRequestFieldValue("durationMinutes", "select a supported duration")
+	}
+	page := PublicPage{Handle: handle, DisplayName: typ.Title, DurationMinutes: duration, DurationOptions: publicDurationOptions(typ.BookingTypeDbo), Timezone: typ.Timezone, Slots: []models4bookius.BookingSlot{}}
 	bookings, err := f.listBookings(ctx, typ.SpaceID, func(b *models4bookius.BookingDbo) bool { return b.BookingTypeID == typ.ID })
 	if err != nil {
 		return PublicPage{}, err
 	}
-	for _, slot := range typ.AllowedSlots {
+	for _, slot := range publicSlots(typ.BookingTypeDbo, duration) {
 		if !slot.Start.After(f.now()) {
 			continue
 		}
@@ -179,4 +188,52 @@ func (f *Facade) OwnerBookings(ctx context.Context, owner, handle string) ([]Boo
 		return nil, ErrHandleTaken
 	}
 	return f.listBookings(ctx, typ.SpaceID, func(b *models4bookius.BookingDbo) bool { return b.BookingTypeID == typ.ID })
+}
+
+// Public personal pages offer these meeting lengths. Retain a legacy published
+// default as well so existing clients and profiles keep their original contract.
+func publicDurationOptions(typ models4bookius.BookingTypeDbo) []int {
+	options := []int{10, 15, 20, 30, 60}
+	for _, duration := range options {
+		if duration == typ.DurationMinutes {
+			return options
+		}
+	}
+	return append(options, typ.DurationMinutes)
+}
+func publicDurationAllowed(typ models4bookius.BookingTypeDbo, duration int) bool {
+	for _, allowed := range publicDurationOptions(typ) {
+		if duration == allowed && duration > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Adjacent legacy slots describe continuous published availability. Generate
+// starts at duration-sized steps anchored to each window, never across gaps.
+func publicSlots(typ models4bookius.BookingTypeDbo, duration int) []models4bookius.BookingSlot {
+	if !publicDurationAllowed(typ, duration) {
+		return nil
+	}
+	slots := append([]models4bookius.BookingSlot(nil), typ.AllowedSlots...)
+	sort.Slice(slots, func(i, j int) bool { return slots[i].Start.Before(slots[j].Start) })
+	var windows []models4bookius.BookingSlot
+	for _, slot := range slots {
+		if len(windows) > 0 && !slot.Start.After(windows[len(windows)-1].End) {
+			if slot.End.After(windows[len(windows)-1].End) {
+				windows[len(windows)-1].End = slot.End
+			}
+		} else {
+			windows = append(windows, slot)
+		}
+	}
+	var result []models4bookius.BookingSlot
+	step := time.Duration(duration) * time.Minute
+	for _, window := range windows {
+		for start := window.Start; !start.Add(step).After(window.End); start = start.Add(step) {
+			result = append(result, models4bookius.BookingSlot{Start: start, End: start.Add(step), Timezone: typ.Timezone})
+		}
+	}
+	return result
 }

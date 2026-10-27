@@ -9,6 +9,7 @@ export interface PublicPage {
   handle: string;
   displayName: string;
   durationMinutes: number;
+  durationOptions?: number[];
   timezone: string;
   slots: PublicSlot[];
 }
@@ -28,9 +29,10 @@ export interface OwnerBooking {
 @Injectable({ providedIn: 'root' })
 export class PublicBookingService {
   private readonly api = inject(SneatApiService);
-  get(handle: string) {
+  get(handle: string, durationMinutes?: number) {
     return this.api.postAsAnonymous<PublicPage>('bookius/public_page_get', {
       handle,
+      ...(durationMinutes ? { durationMinutes } : {}),
     });
   }
   publish(page: PublicPage & { spaceID: string }) {

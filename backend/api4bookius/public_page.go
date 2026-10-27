@@ -72,7 +72,7 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		}
 	case PublicPageGetPath:
 		var page facade4bookius.PublicPage
-		page, err = f.GetPublicPage(r.Context(), body.Handle)
+		page, err = f.GetPublicPage(r.Context(), body.Handle, body.DurationMinutes)
 		if err == nil {
 			writeJSON(w, 200, page)
 			return

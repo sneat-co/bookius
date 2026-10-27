@@ -1,0 +1,365 @@
+<ion-header
+  ><ion-toolbar><ion-title>Book a meeting</ion-title></ion-toolbar></ion-header
+>
+<ion-content>
+  <main class="booking-shell">
+    @if (error()) {
+      <p class="notice" role="alert">
+        {{ error() }}
+        <ion-button
+          size="small"
+          fill="clear"
+          (click)="load()"
+          [disabled]="loading()"
+          >Retry</ion-button
+        >
+      </p>
+    }
+    @if (confirmed(); as booking) {
+      <section class="confirmation">
+        <p class="eyebrow">You're all set</p>
+        <h1>Booking confirmed</h1>
+        <p>Your meeting with {{ page()?.displayName }} is booked.</p>
+        <h2>{{ slotLabel(booking.requestedSlot) }}</h2>
+        <p>{{ timezone }} · {{ duration }} minutes</p>
+        <p>Reference: {{ booking.id }}</p>
+        <p>Please save these details. No email invitation has been sent.</p>
+      </section>
+    } @else if (page(); as profile) {
+      <header class="intro">
+        <p class="eyebrow">A little time to connect</p>
+        <h1>Meet {{ profile.displayName }}</h1>
+        <p>
+          Choose a length, find a time, and tell us what you'd like to discuss.
+        </p>
+      </header>
+      @if (step === 'choose') {
+        <section aria-label="Meeting preferences" class="preferences">
+          <div>
+            <span class="field-label" id="duration-label">Meeting length</span>
+            <div
+              class="duration-options"
+              role="group"
+              aria-labelledby="duration-label"
+            >
+              @for (
+                minutes of profile.durationOptions || [profile.durationMinutes];
+                track minutes
+              ) {
+                <button
+                  type="button"
+                  [class.active]="duration === minutes"
+                  [attr.aria-pressed]="duration === minutes"
+                  (click)="changeDuration(minutes)"
+                  [disabled]="loading()"
+                >
+                  {{ minutes === 60 ? '1 hour' : minutes + ' min' }}
+                </button>
+              }
+            </div>
+          </div>
+          <label class="timezone"
+            ><span class="field-label">Times shown in</span
+            ><select
+              aria-label="Timezone"
+              [ngModel]="timezone"
+              (ngModelChange)="changeTimezone($event)"
+            >
+              @for (zone of timezoneOptions; track zone) {
+                <option [value]="zone">{{ zone }}</option>
+              }
+            </select></label
+          >
+        </section>
+        <section
+          class="chooser"
+          aria-label="Choose a time"
+          [attr.aria-busy]="loading()"
+        >
+          <div class="chooser-header">
+            <h2>Choose a time</h2>
+            <div class="view-options" role="group" aria-label="Calendar view">
+              @for (option of views; track option.id) {
+                <button
+                  type="button"
+                  [class.active]="view === option.id"
+                  [attr.aria-pressed]="view === option.id"
+                  (click)="setView(option.id)"
+                >
+                  {{ option.label }}
+                </button>
+              }
+            </div>
+          </div>
+          @if (loading()) {
+            <p class="loading" role="status">
+              <ion-spinner /> Updating availability…
+            </p>
+          } @else if (!profile.slots.length) {
+            <p class="empty">
+              No available {{ duration }} minute slots right now. Try another
+              meeting length or check back later.
+            </p>
+          } @else if (view === 'month') {
+            <div class="month-layout">
+              <section class="calendar" aria-label="Month calendar">
+                <div class="navigation">
+                  <button
+                    type="button"
+                    aria-label="Previous month"
+                    (click)="changeMonth(-1)"
+                  >
+                    ‹
+                  </button>
+                  <h3 aria-live="polite">{{ monthLabel() }}</h3>
+                  <button
+                    type="button"
+                    aria-label="Next month"
+                    (click)="changeMonth(1)"
+                  >
+                    ›
+                  </button>
+                </div>
+                <div class="calendar-grid">
+                  @for (weekday of weekdays; track weekday) {
+                    <span class="weekday">{{ weekday }}</span>
+                  }
+                  @for (day of calendarDays(); track day) {
+                    <button
+                      type="button"
+                      [class.outside]="day.slice(0, 7) !== month"
+                      [class.selected]="selectedDate === day"
+                      [class.available]="slotsFor(day).length"
+                      [disabled]="!slotsFor(day).length"
+                      [attr.aria-label]="
+                        dayLabel(day, true) +
+                        (slotsFor(day).length
+                          ? ', available'
+                          : ', no availability')
+                      "
+                      [attr.aria-pressed]="selectedDate === day"
+                      (click)="selectDate(day)"
+                    >
+                      {{ day.slice(8) }}
+                    </button>
+                  }
+                </div>
+                <p class="calendar-hint">
+                  Highlighted dates have available times.
+                </p>
+              </section>
+              <section class="day-times" aria-label="Times for selected day">
+                <h3>{{ dayLabel(selectedDate, true) }}</h3>
+                <p class="subtle">
+                  {{ duration }} minute meeting · {{ timezone }}
+                </p>
+                <div class="time-buttons">
+                  @for (slot of slotsFor(selectedDate); track slot.start) {
+                    <button
+                      type="button"
+                      (click)="chooseSlot(slot)"
+                      [attr.aria-label]="slotLabel(slot)"
+                    >
+                      {{ timeLabel(slot.start) }}
+                    </button>
+                  } @empty {
+                    <p>
+                      No available times on this date. Choose a highlighted
+                      date.
+                    </p>
+                  }
+                </div>
+              </section>
+            </div>
+          } @else if (view === 'days') {
+            <div class="navigation">
+              <button
+                type="button"
+                aria-label="Earlier available days"
+                [disabled]="daysOffset === 0"
+                (click)="daysOffset = daysOffset - 3"
+              >
+                ‹
+              </button>
+              <h3>Next available days</h3>
+              <button
+                type="button"
+                aria-label="Later available days"
+                [disabled]="daysOffset + 3 >= days().length"
+                (click)="daysOffset = daysOffset + 3"
+              >
+                ›
+              </button>
+            </div>
+            <p class="mobile-hint">Scroll across to compare days.</p>
+            <div class="day-columns">
+              @for (day of nextDays(); track day.key) {
+                <section>
+                  <h3>{{ dayLabel(day.key) }}</h3>
+                  <p class="subtle">{{ day.slots.length }} times available</p>
+                  <div class="time-buttons">
+                    @for (slot of day.slots; track slot.start) {
+                      <button
+                        type="button"
+                        (click)="chooseSlot(slot)"
+                        [attr.aria-label]="slotLabel(slot)"
+                      >
+                        {{ timeLabel(slot.start) }}
+                      </button>
+                    }
+                  </div>
+                </section>
+              }
+            </div>
+          } @else {
+            <div class="navigation">
+              <button
+                type="button"
+                aria-label="Previous week"
+                (click)="changeWeek(-1)"
+              >
+                ‹
+              </button>
+              <h3>
+                {{ dayLabel(weeklyDays()[0]) }} –
+                {{ dayLabel(weeklyDays()[6]) }}
+              </h3>
+              <button
+                type="button"
+                aria-label="Next week"
+                (click)="changeWeek(1)"
+              >
+                ›
+              </button>
+            </div>
+            <p class="subtle">
+              {{ timezone }} · {{ duration }} minute meetings. Hours without
+              availability are collapsed. Scroll to explore the week.
+            </p>
+            <div
+              class="week-scroll"
+              tabindex="0"
+              aria-label="Weekly time grid, scroll across and down"
+            >
+              <div class="week-grid">
+                <div class="week-heading">Time</div>
+                @for (day of weeklyDays(); track day) {
+                  <div
+                    class="week-heading"
+                    [class.current-day]="selectedDate === day"
+                  >
+                    {{ dayLabel(day) }}
+                  </div>
+                }
+                <div
+                  class="hour-axis"
+                  [style.height.px]="timelineHours().length * 270"
+                >
+                  @for (hour of timelineHours(); track hour) {
+                    <span
+                      [style.top.px]="timelineHours().indexOf(hour) * 270"
+                      >{{ hourLabel(hour) }}</span
+                    >
+                  }
+                </div>
+                @for (day of weeklyDays(); track day) {
+                  <div
+                    class="timeline-day"
+                    [style.height.px]="timelineHours().length * 270"
+                  >
+                    @for (slot of slotsFor(day); track slot.start) {
+                      <button
+                        type="button"
+                        class="timeline-slot"
+                        [style.top.px]="slotTop(slot)"
+                        [style.height.px]="slotHeight()"
+                        [attr.aria-label]="slotLabel(slot)"
+                        (click)="chooseSlot(slot)"
+                      >
+                        {{ timeLabel(slot.start) }}
+                      </button>
+                    }
+                    @if (!slotsFor(day).length) {
+                      <span class="no-times">No times</span>
+                    }
+                  </div>
+                }
+              </div>
+            </div>
+          }
+        </section>
+      } @else if (selectedSlot(); as slot) {
+        <section class="details">
+          <ion-button
+            fill="clear"
+            (click)="backToTimes()"
+            [disabled]="submitting()"
+            >← Back to times</ion-button
+          >
+          <p class="eyebrow">Your selected meeting</p>
+          <h2>{{ slotLabel(slot) }}</h2>
+          <p>
+            {{ timezone }} · {{ duration }} minutes
+            <ion-button
+              fill="clear"
+              size="small"
+              (click)="backToTimes()"
+              [disabled]="submitting()"
+              >Change</ion-button
+            >
+          </p>
+          <form #form="ngForm" (ngSubmit)="submit()">
+            <h2>Your details</h2>
+            <ion-input
+              label="Name"
+              labelPlacement="stacked"
+              name="name"
+              autocomplete="name"
+              [(ngModel)]="visitorName"
+              required
+              maxlength="120"
+            /><ion-input
+              label="Email"
+              labelPlacement="stacked"
+              name="email"
+              type="email"
+              autocomplete="email"
+              [(ngModel)]="visitorEmail"
+              required
+              email
+              maxlength="254"
+            /><ion-input
+              label="Topic"
+              labelPlacement="stacked"
+              name="subject"
+              [(ngModel)]="subject"
+              maxlength="300"
+            /><ion-textarea
+              label="Context (optional)"
+              labelPlacement="stacked"
+              name="message"
+              [(ngModel)]="message"
+              maxlength="4000"
+              [autoGrow]="true"
+            /><ion-button
+              type="submit"
+              expand="block"
+              [disabled]="form.invalid || submitting() || loading()"
+            >
+              @if (submitting()) {
+                <ion-spinner />
+              }
+              Confirm booking</ion-button
+            >
+            <p class="subtle">
+              Your booking is confirmed on the next screen. No email invitation
+              is sent.
+            </p>
+          </form>
+        </section>
+      }
+    } @else if (loading()) {
+      <p class="loading" role="status"><ion-spinner /> Loading availability…</p>
+    }
+  </main>
+</ion-content>

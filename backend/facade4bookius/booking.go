@@ -330,7 +330,8 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		}
 		if bookingType.Data.PublicHandle != "" {
 			allowed := false
-			for _, slot := range bookingType.Data.AllowedSlots {
+			duration := req.RequestedSlot.End.Sub(req.RequestedSlot.Start)
+			for _, slot := range publicSlots(*bookingType.Data, int(duration/time.Minute)) {
 				if slot.Start.Equal(req.RequestedSlot.Start) && slot.End.Equal(req.RequestedSlot.End) && slot.Start.After(now) {
 					allowed = true
 					req.RequestedSlot.Timezone = bookingType.Data.Timezone
@@ -343,14 +344,14 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		}
 		// Every read must precede every write (Firestore's rule), so both
 		// opt-in guards run here, before anything is inserted.
-		if bookingType.Data.EnforceSlotDuration {
+		if bookingType.Data.EnforceSlotDuration && bookingType.Data.PublicHandle == "" {
 			want := time.Duration(bookingType.Data.DurationMinutes) * time.Minute
 			if got := req.RequestedSlot.End.Sub(req.RequestedSlot.Start); got != want {
 				return validation.NewErrBadRequestFieldValue("requestedSlot",
 					fmt.Sprintf("must be exactly %d minutes, got %d", bookingType.Data.DurationMinutes, int(got/time.Minute)))
 			}
 		}
-		if bookingType.Data.EnforceNoOverlap {
+		if bookingType.Data.EnforceNoOverlap || bookingType.Data.PublicHandle != "" {
 			// Read the contention document BEFORE the overlap scan, so this
 			// transaction's read set includes it. See takeBookingTypeLock for
 			// why the scan alone cannot protect anything.
