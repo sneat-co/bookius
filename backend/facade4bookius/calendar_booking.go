@@ -66,6 +66,21 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 	if e != nil {
 		return Booking{}, e
 	}
+	// Confirmed/cancelled capabilities remain recoverable after disconnect.
+	if len(req.RequestID) >= 32 && len(req.RequestID) <= 200 {
+		req.fingerprint = bookingFingerprint(req)
+		if existing, e := f.GetBooking(ctx, req.SpaceID, calendarBookingID(req)); e == nil {
+			if existing.RequestFingerprint != req.fingerprint {
+				return Booking{}, ErrCalendarAuth
+			}
+			if existing.State != models4bookius.BookingStatePendingCalendar || c.Subject == "" {
+				return existing, nil
+			}
+			return f.reconcileCalendarBooking(ctx, existing, c)
+		} else if !errors.Is(e, ErrBookingNotFound) {
+			return Booking{}, e
+		}
+	}
 	if c.Subject == "" {
 		return f.reserveBooking(ctx, req)
 	}
@@ -78,16 +93,6 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 	req.calendar = c
 	req.calendarOwner = typ.OwnerUserID
 	req.fingerprint = bookingFingerprint(req)
-	// Recover before freebusy: an event created by an uncertain earlier request
-	// is itself busy, and must never block reconciliation of its own booking.
-	if existing, e := f.GetBooking(ctx, req.SpaceID, calendarBookingID(req)); e == nil {
-		if existing.RequestFingerprint != req.fingerprint {
-			return Booking{}, ErrCalendarAuth
-		}
-		return f.reconcileCalendarBooking(ctx, existing, c)
-	} else if !errors.Is(e, ErrBookingNotFound) {
-		return Booking{}, e
-	}
 	busy, e := f.calendarBusy(ctx, typ, c, req.RequestedSlot.Start, req.RequestedSlot.End)
 	if e != nil {
 		return Booking{}, e

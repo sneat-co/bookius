@@ -504,3 +504,43 @@ func TestGoogleLaterRejectionCannotReleasePriorUncertainAttempt(t *testing.T) {
 		t.Fatal("prior uncertainty lost occupancy")
 	}
 }
+
+func TestGoogleConfirmedRetrySurvivesDisconnect(t *testing.T) {
+	f, p, _, req := calendarFixture(t)
+	ctx := context.Background()
+	made, e := f.CreateBooking(ctx, req)
+	if e != nil || made.State != models4bookius.BookingStateConfirmed {
+		t.Fatal(e)
+	}
+	if e = f.DisconnectGoogleCalendar(ctx, "owner", "alex"); e != nil {
+		t.Fatal(e)
+	}
+	again, e := f.CreateBooking(ctx, req)
+	if e != nil || again.ID != made.ID || again.State != models4bookius.BookingStateConfirmed || p.inserted != 1 {
+		t.Fatalf("confirmed retry lost after disconnect %+v %v inserts=%d", again, e, p.inserted)
+	}
+}
+
+func TestPublicNonconnectedRetryIsIdempotentAfterLostResponse(t *testing.T) {
+	now := time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC)
+	f := newBookingTestFacade(&now)
+	ctx := context.Background()
+	available := slot(now.Add(2 * time.Hour))
+	if e := f.PublishPublicPage(ctx, "owner", PublishPublicPageRequest{SpaceID: "space-1", Handle: "alex", DisplayName: "Alex", Timezone: "Europe/Dublin", DurationMinutes: 60, Slots: []models4bookius.BookingSlot{available}}); e != nil {
+		t.Fatal(e)
+	}
+	req := CreateBookingRequest{RequestID: strings.Repeat("a", 64), RequestedSlot: available, VisitorName: "Guest", VisitorEmail: "guest@example.com"}
+	made, e := f.CreatePublicBooking(ctx, "alex", req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	now = now.Add(4 * time.Hour)
+	again, e := f.CreatePublicBooking(ctx, "alex", req)
+	if e != nil || again.ID != made.ID || again.State != models4bookius.BookingStateConfirmed {
+		t.Fatalf("nonconnected retry lost %+v %v", again, e)
+	}
+	req.VisitorEmail = "other@example.com"
+	if _, e = f.CreatePublicBooking(ctx, "alex", req); e == nil {
+		t.Fatal("nonconnected capability reused for different payload")
+	}
+}

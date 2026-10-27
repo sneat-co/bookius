@@ -314,8 +314,11 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 	}
 	now := f.now()
 	id := f.newID()
-	if req.calendar != nil {
+	if len(req.RequestID) >= 32 && len(req.RequestID) <= 200 {
 		id = calendarBookingID(req)
+		if req.fingerprint == "" {
+			req.fingerprint = bookingFingerprint(req)
+		}
 	}
 	spaceID := req.SpaceID
 	targetKey := bookingSlotTargetKey(req.BookingTypeID, req.RequestedSlot)
@@ -334,6 +337,18 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 		}
 		if bookingType.Data.SpaceID != req.SpaceID {
 			return ErrBookingTypeNotFound
+		}
+		if req.fingerprint != "" {
+			existing := dal4bookius.NewBookingEntry(spaceID, id)
+			if err := tx.Get(ctx, existing.Record); err == nil {
+				if existing.Data.RequestFingerprint != req.fingerprint {
+					return ErrCalendarAuth
+				}
+				result = Booking{ID: id, BookingDbo: *existing.Data}
+				return nil
+			} else if !record.IsNotFound(err) {
+				return err
+			}
 		}
 		if bookingType.Data.PublicHandle != "" {
 			allowed := false
@@ -368,16 +383,7 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 			if current.Generation != req.calendar.Generation || current.WriteCalendar != req.calendar.WriteCalendar || current.Disconnecting {
 				return ErrCalendarAuth
 			}
-			existing := dal4bookius.NewBookingEntry(spaceID, id)
-			if err := tx.Get(ctx, existing.Record); err == nil {
-				if existing.Data.RequestFingerprint != req.fingerprint {
-					return ErrCalendarAuth
-				}
-				result = Booking{ID: id, BookingDbo: *existing.Data}
-				return nil
-			} else if !record.IsNotFound(err) {
-				return err
-			}
+
 		}
 		// Every read must precede every write (Firestore's rule), so both
 		// opt-in guards run here, before anything is inserted.
@@ -432,6 +438,7 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 
 		entry := dal4bookius.NewBookingEntry(spaceID, id)
 		entry.Data.SpaceID = spaceID
+		entry.Data.RequestFingerprint = req.fingerprint
 		entry.Data.BookingTypeID = req.BookingTypeID
 		entry.Data.BookingPageID = req.BookingPageID
 		entry.Data.State = models4bookius.BookingStateConfirmed
