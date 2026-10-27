@@ -38,6 +38,7 @@ type Options struct {
 	// CompetitionEntry composes the optional paid Competition Entry ports. A
 	// missing dependency leaves the path fail-closed rather than using test data.
 	CompetitionEntry CompetitionEntryOptions
+	GoogleCalendar   GoogleCalendarOptions
 }
 
 // Facade is the Bookius application service. Construct with NewFacade; the
@@ -47,6 +48,7 @@ type Facade struct {
 	now              func() time.Time
 	newID            func() string
 	competitionEntry CompetitionEntryOptions
+	googleCalendar   GoogleCalendarOptions
 }
 
 // NewFacade constructs the Bookius application facade.
@@ -56,6 +58,7 @@ func NewFacade(db dal.DB, o Options) *Facade {
 		now:              o.Now,
 		newID:            o.NewID,
 		competitionEntry: o.CompetitionEntry,
+		googleCalendar:   o.GoogleCalendar,
 	}
 	if f.now == nil {
 		f.now = time.Now

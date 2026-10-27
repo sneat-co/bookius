@@ -13,7 +13,23 @@ export interface PublicPage {
   timezone: string;
   slots: PublicSlot[];
 }
+export interface CalendarStatus {
+  configured: boolean;
+  connected: boolean;
+  reconnect: boolean;
+  email?: string;
+  writeCalendar?: string;
+  conflictCalendars: string[];
+  pending: number;
+  calendars: {
+    id: string;
+    summary: string;
+    accessRole: string;
+    primary: boolean;
+  }[];
+}
 export interface PublicBooking {
+  calendarInvitations?: boolean;
   id: string;
   state: string;
   requestedSlot: PublicSlot;
@@ -35,13 +51,53 @@ export class PublicBookingService {
       ...(durationMinutes ? { durationMinutes } : {}),
     });
   }
+  ownerPage(handle: string) {
+    return this.api.post<PublicPage>('bookius/owner_page_get', { handle });
+  }
   publish(page: PublicPage & { spaceID: string }) {
     return this.api.post<{ handle: string }>(
       'bookius/public_page_publish',
       page,
     );
   }
+  calendarStatus(handle: string) {
+    return this.api.post<CalendarStatus>('bookius/google_calendar_status', {
+      handle,
+    });
+  }
+  calendarStart(handle: string, binding: string, spaceType: string) {
+    return this.api.post<{ url: string }>('bookius/google_calendar_start', {
+      handle,
+      binding,
+      spaceType,
+    });
+  }
+  calendarFinish(handle: string, state: string, binding: string) {
+    return this.api.post('bookius/google_calendar_finish', {
+      handle,
+      state,
+      binding,
+    });
+  }
+  calendarSelect(
+    handle: string,
+    writeCalendar: string,
+    conflictCalendars: string[],
+  ) {
+    return this.api.post('bookius/google_calendar_select', {
+      handle,
+      writeCalendar,
+      conflictCalendars,
+    });
+  }
+  calendarRetry(handle: string) {
+    return this.api.post('bookius/google_calendar_retry', { handle });
+  }
+  calendarDisconnect(handle: string) {
+    return this.api.post('bookius/google_calendar_disconnect', { handle });
+  }
   book(request: {
+    requestID?: string;
     handle: string;
     requestedSlot: PublicSlot;
     visitorName: string;

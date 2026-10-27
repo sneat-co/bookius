@@ -238,6 +238,10 @@ func (f *Facade) ResolveBookingTypeIDBySlug(ctx context.Context, spaceID, slug s
 
 // CreateBookingRequest is a customer's request to book against a BookingType.
 type CreateBookingRequest struct {
+	RequestID     string
+	calendar      *calendarConnection
+	calendarOwner string
+	fingerprint   string
 	SpaceID       string
 	BookingTypeID string
 	BookingPageID string
@@ -304,12 +308,15 @@ type Booking struct {
 // regardless of the BookingType's ConfirmationMode; a manual-approval
 // workflow (state "requested" not consuming capacity until approved) is
 // forward-compatible with the persisted model but out of this task's scope.
-func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (Booking, error) {
+func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (Booking, error) {
 	if err := req.validate(); err != nil {
 		return Booking{}, err
 	}
 	now := f.now()
 	id := f.newID()
+	if req.calendar != nil {
+		id = calendarBookingID(req)
+	}
 	spaceID := req.SpaceID
 	targetKey := bookingSlotTargetKey(req.BookingTypeID, req.RequestedSlot)
 	var result Booking
@@ -340,6 +347,36 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 			}
 			if !allowed {
 				return validation.NewErrBadRequestFieldValue("requestedSlot", "select a published future slot")
+			}
+		}
+		var calendarRecord record.Record
+		if req.calendar == nil && bookingType.Data.OwnerUserID != "" {
+			cr := connectionRecord(req.SpaceID, bookingType.Data.OwnerUserID)
+			if err := tx.Get(ctx, cr); err != nil && !record.IsNotFound(err) {
+				return err
+			}
+			if cr.Data().(*calendarConnection).Subject != "" {
+				return ErrCalendarAuth
+			}
+		}
+		if req.calendar != nil {
+			calendarRecord = connectionRecord(req.SpaceID, req.calendarOwner)
+			if err := tx.Get(ctx, calendarRecord); err != nil {
+				return err
+			}
+			current := calendarRecord.Data().(*calendarConnection)
+			if current.Generation != req.calendar.Generation || current.WriteCalendar != req.calendar.WriteCalendar || current.Disconnecting {
+				return ErrCalendarAuth
+			}
+			existing := dal4bookius.NewBookingEntry(spaceID, id)
+			if err := tx.Get(ctx, existing.Record); err == nil {
+				if existing.Data.RequestFingerprint != req.fingerprint {
+					return ErrCalendarAuth
+				}
+				result = Booking{ID: id, BookingDbo: *existing.Data}
+				return nil
+			} else if !record.IsNotFound(err) {
+				return err
 			}
 		}
 		// Every read must precede every write (Firestore's rule), so both
@@ -398,6 +435,18 @@ func (f *Facade) CreateBooking(ctx context.Context, req CreateBookingRequest) (B
 		entry.Data.BookingTypeID = req.BookingTypeID
 		entry.Data.BookingPageID = req.BookingPageID
 		entry.Data.State = models4bookius.BookingStateConfirmed
+		if req.calendar != nil {
+			entry.Data.State = models4bookius.BookingStatePendingCalendar
+			entry.Data.CalendarEventID = id
+			entry.Data.CalendarGeneration = req.calendar.Generation
+			entry.Data.CalendarID = req.calendar.WriteCalendar
+			entry.Data.CalendarOwner = req.calendarOwner
+			entry.Data.RequestFingerprint = req.fingerprint
+			calendarRecord.Data().(*calendarConnection).Pending++
+			if err := tx.Set(ctx, calendarRecord); err != nil {
+				return err
+			}
+		}
 		entry.Data.RequestedSlot = req.RequestedSlot
 		entry.Data.UserID = req.UserID
 		entry.Data.PartySize = req.PartySize
@@ -491,6 +540,9 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 		}
 		if entry.Data.SpaceID != spaceID {
 			return ErrBookingNotFound
+		}
+		if entry.Data.CalendarEventID != "" {
+			return ErrCalendarPending
 		}
 		if entry.Data.State == models4bookius.BookingStateCancelled {
 			return nil

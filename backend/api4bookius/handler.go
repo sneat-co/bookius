@@ -71,13 +71,19 @@ func NewHandler(getFacade FacadeProvider, identity Identity, membership SpaceMem
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == GoogleCalendarCallbackPath && r.Method == http.MethodGet {
+		h.googleCalendarCallback(w, r)
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	switch r.URL.Path {
-	case PublicPageGetPath, PublicPagePublishPath, PublicBookingCreatePath, OwnerBookingsListPath:
+	case GoogleCalendarStartPath, GoogleCalendarFinishPath, GoogleCalendarStatusPath, GoogleCalendarSelectPath, GoogleCalendarDisconnectPath, GoogleCalendarRetryPath:
+		h.googleCalendar(w, r)
+	case OwnerPageGetPath, PublicPageGetPath, PublicPagePublishPath, PublicBookingCreatePath, OwnerBookingsListPath:
 		h.publicPage(w, r)
 	case BookingTypesCreatePath:
 		h.createBookingType(w, r)
@@ -217,6 +223,7 @@ type slotBody struct {
 }
 
 type createBookingRequestBody struct {
+	RequestID     string   `json:"requestID,omitempty"`
 	SpaceID       string   `json:"spaceID"`
 	BookingTypeID string   `json:"bookingTypeID"`
 	BookingPageID string   `json:"bookingPageID,omitempty"`
@@ -276,6 +283,7 @@ func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := f.CreateBooking(r.Context(), facade4bookius.CreateBookingRequest{
+		RequestID:     body.RequestID,
 		SpaceID:       body.SpaceID,
 		BookingTypeID: body.BookingTypeID,
 		BookingPageID: body.BookingPageID,

@@ -90,3 +90,36 @@ func TestPublicPageDurationHTTPContract(t *testing.T) {
 		t.Fatalf("cross-duration conflict=%d %s", clash.Code, clash.Body.String())
 	}
 }
+
+func TestCalendarSettingsHTTPRequireOwnerAndMembership(t *testing.T) {
+	h := newTestHandler(t, stubIdentity{userID: "owner", ok: true})
+	published := post(t, h, PublicPagePublishPath, map[string]any{"spaceID": "space-1", "handle": "alex", "displayName": "Alex", "durationMinutes": 30, "timezone": "Europe/Dublin", "slots": []map[string]string{{"start": "2026-10-27T10:00:00Z", "end": "2026-10-27T10:30:00Z"}}}, "token")
+	if published.Code != 200 {
+		t.Fatal(published.Body.String())
+	}
+	status := post(t, h, GoogleCalendarStatusPath, map[string]string{"handle": "alex"}, "token")
+	if status.Code != 200 || !strings.Contains(status.Body.String(), `"configured":false`) {
+		t.Fatalf("unconfigured status: %d %s", status.Code, status.Body.String())
+	}
+	ownerPage := post(t, h, OwnerPageGetPath, map[string]string{"handle": "alex"}, "token")
+	if ownerPage.Code != 200 || !strings.Contains(ownerPage.Body.String(), "10:00:00Z") {
+		t.Fatalf("owner config %d %s", ownerPage.Code, ownerPage.Body.String())
+	}
+	for _, path := range []string{GoogleCalendarStartPath, GoogleCalendarFinishPath, GoogleCalendarStatusPath, GoogleCalendarSelectPath, GoogleCalendarDisconnectPath, GoogleCalendarRetryPath, OwnerPageGetPath} {
+		anonymous := h.(Handler)
+		anonymous.identity = nil
+		if got := post(t, anonymous, path, map[string]string{"handle": "alex"}, ""); got.Code != 401 {
+			t.Fatalf("anonymous %s=%d", path, got.Code)
+		}
+		outsider := h.(Handler)
+		outsider.identity = stubIdentity{userID: "other", ok: true}
+		if got := post(t, outsider, path, map[string]string{"handle": "alex"}, "token"); got.Code != 403 {
+			t.Fatalf("outsider %s=%d", path, got.Code)
+		}
+		nonmember := h.(Handler)
+		nonmember.membership = stubMembership{}
+		if got := post(t, nonmember, path, map[string]string{"handle": "alex"}, "token"); got.Code != 403 {
+			t.Fatalf("membership %s=%d", path, got.Code)
+		}
+	}
+}

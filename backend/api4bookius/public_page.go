@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	OwnerPageGetPath        = "/v0/bookius/owner_page_get"
 	PublicPageGetPath       = "/v0/bookius/public_page_get"
 	PublicPagePublishPath   = "/v0/bookius/public_page_publish"
 	PublicBookingCreatePath = "/v0/bookius/public_booking_create"
@@ -19,6 +20,7 @@ const (
 func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		facade4bookius.PublishPublicPageRequest
+		RequestID     string   `json:"requestID"`
 		RequestedSlot slotBody `json:"requestedSlot"`
 		VisitorName   string   `json:"visitorName"`
 		VisitorEmail  string   `json:"visitorEmail"`
@@ -31,7 +33,7 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Handle = strings.ToLower(strings.TrimSpace(body.Handle))
 	owner := ""
-	if r.URL.Path == PublicPagePublishPath || r.URL.Path == OwnerBookingsListPath {
+	if r.URL.Path == PublicPagePublishPath || r.URL.Path == OwnerBookingsListPath || r.URL.Path == OwnerPageGetPath {
 		var ok bool
 		owner, ok = h.userID(r)
 		if !ok || owner == "" {
@@ -64,6 +66,24 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case OwnerPageGetPath:
+		typ, e := f.OwnerPublicPageType(r.Context(), owner, body.Handle)
+		if e != nil || h.membership == nil {
+			writeError(w, 403, "booking page owner required")
+			return
+		}
+		member, e := h.membership.IsMember(r.Context(), owner, typ.SpaceID)
+		if e != nil || !member {
+			writeError(w, 403, "space membership required")
+			return
+		}
+		var page facade4bookius.PublicPage
+		page, err = f.OwnerPublicPageConfig(r.Context(), owner, body.Handle)
+		if err == nil {
+			writeJSON(w, 200, page)
+			return
+		}
+
 	case PublicPagePublishPath:
 		err = f.PublishPublicPage(r.Context(), owner, body.PublishPublicPageRequest)
 		if err == nil {
@@ -84,7 +104,11 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 			if bookings == nil {
 				bookings = []facade4bookius.Booking{}
 			}
-			writeJSON(w, 200, bookings)
+			views := make([]map[string]any, 0, len(bookings))
+			for _, b := range bookings {
+				views = append(views, map[string]any{"ID": b.ID, "state": b.State, "visitorName": b.VisitorName, "visitorEmail": b.VisitorEmail, "subject": b.Subject, "message": b.Message, "requestedSlot": b.RequestedSlot})
+			}
+			writeJSON(w, 200, views)
 			return
 		}
 	case PublicBookingCreatePath:
@@ -93,10 +117,10 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid slot")
 			return
 		}
-		booking, createErr := f.CreatePublicBooking(r.Context(), body.Handle, facade4bookius.CreateBookingRequest{RequestedSlot: slot, VisitorName: body.VisitorName, VisitorEmail: body.VisitorEmail, Subject: body.Subject, Message: body.Message})
+		booking, createErr := f.CreatePublicBooking(r.Context(), body.Handle, facade4bookius.CreateBookingRequest{RequestID: body.RequestID, RequestedSlot: slot, VisitorName: body.VisitorName, VisitorEmail: body.VisitorEmail, Subject: body.Subject, Message: body.Message})
 		err = createErr
 		if err == nil {
-			writeJSON(w, 201, map[string]any{"id": booking.ID, "state": booking.State, "requestedSlot": booking.RequestedSlot})
+			writeJSON(w, 201, map[string]any{"id": booking.ID, "state": booking.State, "requestedSlot": booking.RequestedSlot, "calendarInvitations": booking.CalendarEventID != "" && booking.State == "confirmed"})
 			return
 		}
 	}
