@@ -330,7 +330,7 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 		}
 	}
 	spaceID := req.SpaceID
-	targetKey := bookingSlotTargetKey(req.BookingTypeID, req.RequestedSlot)
+	targetKey := bookingSlotTargetKey(spaceID, req.BookingTypeID, req.RequestedSlot)
 	var result Booking
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		// Reset per attempt: RunReadwriteTransaction may invoke this callback
@@ -550,8 +550,9 @@ func (f *Facade) GetBooking(ctx context.Context, spaceID, id string) (Booking, e
 	return Booking{ID: id, BookingDbo: *entry.Data}, nil
 }
 
-func bookingSlotTargetKey(bookingTypeID string, slot models4bookius.BookingSlot) string {
+func bookingSlotTargetKey(spaceID, bookingTypeID string, slot models4bookius.BookingSlot) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{
+		spaceID,
 		bookingTypeID,
 		slot.Start.UTC().Format(timeKeyLayout),
 		slot.End.UTC().Format(timeKeyLayout),
@@ -599,7 +600,7 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 			return nil
 		}
 
-		targetKey := bookingSlotTargetKey(entry.Data.BookingTypeID, entry.Data.RequestedSlot)
+		targetKey := bookingSlotTargetKey(spaceID, entry.Data.BookingTypeID, entry.Data.RequestedSlot)
 		target := dal4bookius.NewBookingSlotTargetEntry(spaceID, targetKey)
 		releaseSlot := true
 		if err := tx.Get(ctx, target.Record); err != nil {
@@ -619,8 +620,9 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 			releaseSlot = false
 		}
 		if releaseSlot {
-			fmt.Printf("cancel target before delete: id=%s key=%s map=%v\n", id, targetKey, target.Data.OccupiedBookings)
+			fmt.Printf("DBG releaseSlot: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 			if _, held := target.Data.OccupiedBookings[id]; !held {
+				fmt.Printf("DBG missing booking in target: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 				// Same bug state, one level in: the target exists but has
 				// forgotten a booking that is still confirmed, so its occupancy
 				// count is short and the slot will oversell.
@@ -636,9 +638,12 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 			return fmt.Errorf("update booking: %w", err)
 		}
 		if !releaseSlot {
+			fmt.Printf("DBG skip release: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 			return nil
 		}
+		fmt.Printf("DBG delete start: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 		delete(target.Data.OccupiedBookings, id)
+		fmt.Printf("DBG delete end: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 		if err := tx.Set(ctx, target.Record); err != nil {
 			return fmt.Errorf("release booking slot target: %w", err)
 		}
