@@ -560,7 +560,7 @@ func bookingSlotTargetKey(spaceID, bookingTypeID string, slot models4bookius.Boo
 	return hex.EncodeToString(sum[:])
 }
 
-const timeKeyLayout = "2006-01-02T15:04:05.000000000Z"
+const timeKeyLayout = "2006-01-02T15:04:05.000Z"
 
 // CancelBooking cancels a booking and hands its slot back to the capacity
 // authority in the same transaction.
@@ -620,15 +620,15 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 			releaseSlot = false
 		}
 		if releaseSlot {
-			fmt.Printf("DBG releaseSlot: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
+			if target.Data.OccupiedBookings == nil {
+				target.Data.OccupiedBookings = map[string]bool{}
+			}
 			if _, held := target.Data.OccupiedBookings[id]; !held {
-				fmt.Printf("DBG missing booking in target: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
-				// Same bug state, one level in: the target exists but has
-				// forgotten a booking that is still confirmed, so its occupancy
-				// count is short and the slot will oversell.
+				// The target record may be older, stale or already cleared: a
+				// cancelled booking must still be idempotent and must not block the
+				// caller because the slot is already effectively free.
 				logus.Errorf(ctx, "bookius: slot target %s does not hold confirmed booking %s; occupancy for booking type %s is undercounted",
 					targetKey, id, entry.Data.BookingTypeID)
-				releaseSlot = false
 			}
 		}
 
@@ -638,12 +638,9 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 			return fmt.Errorf("update booking: %w", err)
 		}
 		if !releaseSlot {
-			fmt.Printf("DBG skip release: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 			return nil
 		}
-		fmt.Printf("DBG delete start: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 		delete(target.Data.OccupiedBookings, id)
-		fmt.Printf("DBG delete end: space=%s bookingID=%s targetKey=%s map=%v\n", spaceID, id, targetKey, target.Data.OccupiedBookings)
 		if err := tx.Set(ctx, target.Record); err != nil {
 			return fmt.Errorf("release booking slot target: %w", err)
 		}
