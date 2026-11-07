@@ -294,7 +294,7 @@ func TestCancelBooking_ConfirmedBookingWithNoSlotTargetStillCancels(t *testing.T
 
 	// Delete the capacity target behind the booking's back: the state a lost
 	// write or a bad migration would leave.
-	target := dal4bookius.NewBookingSlotTargetEntry("space-1", bookingSlotTargetKey(booking.BookingTypeID, booking.RequestedSlot))
+	target := dal4bookius.NewBookingSlotTargetEntry("space-1", bookingSlotTargetKey("space-1", booking.BookingTypeID, booking.RequestedSlot))
 	if err = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		return tx.Delete(ctx, target.Key)
 	}); err != nil {

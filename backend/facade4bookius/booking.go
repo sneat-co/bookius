@@ -619,6 +619,7 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 			releaseSlot = false
 		}
 		if releaseSlot {
+			fmt.Printf("cancel target before delete: id=%s key=%s map=%v\n", id, targetKey, target.Data.OccupiedBookings)
 			if _, held := target.Data.OccupiedBookings[id]; !held {
 				// Same bug state, one level in: the target exists but has
 				// forgotten a booking that is still confirmed, so its occupancy

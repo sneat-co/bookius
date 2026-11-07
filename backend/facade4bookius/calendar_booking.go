@@ -231,7 +231,7 @@ func (f *Facade) finishCalendarBooking(ctx context.Context, b Booking, confirmed
 		}
 		var target record.Record
 		if !confirmed {
-			t := dal4bookius.NewBookingSlotTargetEntry(b.SpaceID, bookingSlotTargetKey(b.BookingTypeID, b.RequestedSlot))
+			t := dal4bookius.NewBookingSlotTargetEntry(b.SpaceID, bookingSlotTargetKey(b.SpaceID, b.BookingTypeID, b.RequestedSlot))
 			target = t.Record
 			if e := tx.Get(ctx, target); e != nil {
 				return e

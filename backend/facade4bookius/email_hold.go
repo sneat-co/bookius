@@ -218,7 +218,7 @@ func (f *Facade) FinaliseEmailBooking(ctx context.Context, uid, email, handle, i
 				return ErrBookingSlotFull
 			}
 		}
-		target := dal4bookius.NewBookingSlotTargetEntry(b.SpaceID, bookingSlotTargetKey(b.BookingTypeID, b.RequestedSlot))
+		target := dal4bookius.NewBookingSlotTargetEntry(b.SpaceID, bookingSlotTargetKey(b.SpaceID, b.BookingTypeID, b.RequestedSlot))
 		if e := tx.Get(ctx, target.Record); e != nil {
 			return e
 		}
