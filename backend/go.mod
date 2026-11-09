@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.27.3
 
 require (
-	github.com/dal-go/dalgo v0.97.1
+	github.com/dal-go/dalgo v0.102.1
 	github.com/dal-go/record v0.1.5
 	github.com/sneat-co/sneat-ext-contracts/bookius v0.5.0
 	github.com/sneat-co/sneat-go-core v0.77.1
