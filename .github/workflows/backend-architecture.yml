@@ -9,7 +9,7 @@ jobs:
   dependency-direction:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Reject host, bot framework, and sibling implementation imports
         shell: bash
         run: |
@@ -51,8 +51,8 @@ jobs:
     env:
       MIN_BOTAPP_COVERAGE: "80.0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
       - name: Enforce Bookius bot application service coverage floor
