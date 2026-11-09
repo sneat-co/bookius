@@ -551,10 +551,12 @@ func (f *Facade) GetBooking(ctx context.Context, spaceID, id string) (Booking, e
 }
 
 func bookingSlotTargetKey(bookingTypeID string, slot models4bookius.BookingSlot) string {
+	start := slot.Start.UTC().Truncate(time.Microsecond)
+	end := slot.End.UTC().Truncate(time.Microsecond)
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		bookingTypeID,
-		slot.Start.UTC().Format(timeKeyLayout),
-		slot.End.UTC().Format(timeKeyLayout),
+		start.Format(timeKeyLayout),
+		end.Format(timeKeyLayout),
 	}, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
