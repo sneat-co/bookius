@@ -553,10 +553,18 @@ func (f *Facade) GetBooking(ctx context.Context, spaceID, id string) (Booking, e
 func bookingSlotTargetKey(bookingTypeID string, slot models4bookius.BookingSlot) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		bookingTypeID,
-		slot.Start.UTC().Format(timeKeyLayout),
-		slot.End.UTC().Format(timeKeyLayout),
+		slotKeyTime(slot.Start),
+		slotKeyTime(slot.End),
 	}, "\x00")))
 	return hex.EncodeToString(sum[:])
+}
+
+// slotKeyTime truncates to microseconds before formatting: stores keep at
+// most microsecond precision, so a slot read back from the database must hash
+// to the same key as the in-memory value it was written from. Whole-second
+// times (every real slot) format exactly as before, so existing keys stand.
+func slotKeyTime(t time.Time) string {
+	return t.UTC().Truncate(time.Microsecond).Format(timeKeyLayout)
 }
 
 const timeKeyLayout = "2006-01-02T15:04:05.000000000Z"
