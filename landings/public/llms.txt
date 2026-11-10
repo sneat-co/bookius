@@ -1,0 +1,7 @@
+# Bookius
+
+Bookius provides public booking pages and booking management for Sneat Spaces.
+
+- [Home](https://book-online.app/)
+- [Tech stack](https://book-online.app/about/tech-stack/): how the website and booking product are built
+- [Privacy](https://book-online.app/en/privacy/)

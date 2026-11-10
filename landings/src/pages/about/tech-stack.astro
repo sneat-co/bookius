@@ -1,0 +1,41 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+const url = 'https://book-online.app/about/tech-stack/';
+const jsonld = [
+  { '@context': 'https://schema.org', '@type': 'AboutPage', name: 'How Bookius is built', url, description: 'The technology behind Bookius and book-online.app.' },
+  { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://book-online.app/' },
+    { '@type': 'ListItem', position: 2, name: 'Tech stack', item: url },
+  ] },
+];
+---
+
+<BaseLayout title="How Bookius is built — tech stack" description="Astro, Angular, Ionic, Go and Sneat tools behind the Bookius booking experience.">
+  <script type="application/ld+json" set:html={JSON.stringify(jsonld)} />
+  <section class="section"><div class="container prose">
+    <p class="eyebrow"><a href="/">Home</a> / Tech stack</p>
+    <h1>How Bookius is built</h1>
+    <p>A tech stack is the set of tools used to build and serve a product. Bookius lets a business or community publish booking pages for people, services, rooms and other resources from its Sneat Space.</p>
+
+    <h2>This website</h2>
+    <p>Astro builds the public pages as HTML. An Angular app is assembled with them, and Cloudflare Workers serves the combined static site. Visitors can learn how bookings work and continue into the booking flow on the same domain.</p>
+
+    <h2>The product</h2>
+    <p>Angular and Ionic provide the booking interface. A Go backend handles booking operations; its direct DALgo dependency supplies data access. The app uses Firebase client libraries and shared Sneat packages for account and Space context.</p>
+
+    <h2>Our tools used here</h2>
+    <p><a href="https://dalgo.io/">DALgo</a> supports the Go service's data layer. Bookius also consumes Sneat's Calendarius and Contactius extension contracts, so availability and contacts can stay with the parts of the platform that own them.</p>
+
+    <p><strong>Related projects:</strong> <a href="https://calendarius.app/">Calendarius</a> manages calendar commitments; <a href="https://contactius.app/">Contactius</a> manages contacts.</p>
+    <p class="back"><a href="/">← Back to Bookius</a></p>
+  </div></section>
+</BaseLayout>
+
+<style>
+  .prose { max-width: 720px; }
+  .prose h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); margin-bottom: var(--space-3); }
+  .prose h2 { font-size: 1.25rem; margin-top: var(--space-4); }
+  .prose p { line-height: 1.7; }
+  .back { margin-top: var(--space-4); font-weight: 600; }
+</style>
