@@ -351,25 +351,9 @@ func TestCompetitionEntry_LateSettlementRefundsAndNeverConfirms(t *testing.T) {
 	}
 }
 
-func TestCompetitionEntry_ChargebackDoesNotRewriteConfirmedBooking(t *testing.T) {
-	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
-	payments, sink := new(competitionEntryTestPayments), new(competitionEntryTestSink)
-	f := newCompetitionEntryTestFacade(&now, competitionEntryAdmission(2500, false), payments, sink)
-	r, _ := f.ReserveCompetitionEntry(context.Background(), competitionEntryRequest("entry-1"))
-	checkout, _ := f.BeginCompetitionEntryCheckout(context.Background(), r.ID)
-	paid := bookiusdto.SettlementNotification{SettlementID: "paid-1", SettlementReference: string(checkout.CheckoutID), RefundReference: "refund-1", ReservationID: r.ID, Status: bookiusdto.SettlementPaid, AmountMinor: 2500, Currency: "EUR", OccurredAt: now}
-	if _, err := f.RecordCompetitionEntrySettlement(context.Background(), paid); err != nil {
-		t.Fatal(err)
-	}
-	paid.SettlementID, paid.Status = "refund-1", bookiusdto.SettlementRefunded
-	result, err := f.RecordCompetitionEntrySettlement(context.Background(), paid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.State != bookiusdto.ReservationConfirmed || result.PaymentState != bookiusdto.CompetitionEntryPaymentRefunded {
-		t.Fatalf("result=%#v", result)
-	}
-}
+// TestCompetitionEntry_ChargebackDoesNotRewriteConfirmedBooking was replaced by
+// competition_entry_refund_test.go: founder rule 2026-11-14 — a FULL refund
+// cancels the service, so a fully refunded confirmed entry is released.
 
 func TestCompetitionEntry_PaidConfirmationOutboxRetries(t *testing.T) {
 	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)

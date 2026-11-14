@@ -14,6 +14,7 @@ import (
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	bookiusdto "github.com/sneat-co/sneat-ext-contracts/bookius/dto4bookius"
+	"github.com/strongo/logus"
 )
 
 var (
@@ -125,9 +126,7 @@ func (f *Facade) ReserveCompetitionEntry(ctx context.Context, req bookiusdto.Com
 			target.Data.HeldReservation = map[string]string{}
 			target.Data.OccupiedReservation = map[string]string{}
 		}
-		if target.Data.OccupiedReservation == nil {
-			target.Data.OccupiedReservation = map[string]string{}
-		}
+		initCompetitionEntryTargetMaps(target.Data)
 		entryKey := req.EntryReference
 		if existingID := target.Data.ActiveReservation[entryKey]; existingID != "" {
 			existing := dal4bookius.NewCompetitionEntryReservationEntry(existingID)
@@ -218,6 +217,7 @@ func (f *Facade) holdCompetitionEntry(ctx context.Context, commandID string, id 
 		if err := tx.Get(ctx, target.Record); err != nil {
 			return err
 		}
+		initCompetitionEntryTargetMaps(target.Data)
 		if len(target.Data.OccupiedReservation) >= target.Data.Capacity {
 			return ErrCompetitionEntryConflict
 		}
@@ -344,10 +344,10 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 			return tx.Set(ctx, entry.Record)
 		}
 		if note.Status == bookiusdto.SettlementRefunded {
-			entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefunded
-			entry.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryDelivered
-			entry.Data.Reservation.BookingRevision++
 			entry.Data.SettlementReceipts[string(note.SettlementID)] = receipt
+			if err := applyCompetitionEntryRefundTx(ctx, tx, entry.Data, note); err != nil {
+				return err
+			}
 			result = entry.Data.Reservation
 			return tx.Set(ctx, entry.Record)
 		}
@@ -388,6 +388,52 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 		}
 	}
 	return result, nil
+}
+
+// applyCompetitionEntryRefundTx applies a verified provider refund to the
+// reservation. Founder rule (2026-11-14): a FULL refund cancels the service, a
+// PARTIAL refund is goodwill and the service stays (logged, nothing changed).
+//
+// A full refund of a confirmed, paid entry that Bookius did not refund itself
+// (no refund delivery recorded: for example a refund in the provider
+// dashboard) releases the entry: state refunded, its place and uniqueness
+// claim freed. A full refund Bookius delivered itself (cancellation, or the
+// refund of an extra payment on a confirmed entry) only records the payment as
+// refunded, as before. It uses existing fields only.
+func applyCompetitionEntryRefundTx(ctx context.Context, tx dal.ReadwriteTransaction, dbo *models4bookius.CompetitionEntryReservationDbo, note bookiusdto.SettlementNotification) error {
+	reservation := &dbo.Reservation
+	if note.Currency != reservation.Currency || note.AmountMinor < reservation.AmountMinor {
+		logus.Warningf(ctx, "%s: %s", msgCompetitionEntryPartialRefundKept, competitionEntryRefundFacts(note, reservation))
+		return nil
+	}
+	release := reservation.State == bookiusdto.ReservationConfirmed &&
+		reservation.PaymentState == bookiusdto.CompetitionEntryPaymentPaid &&
+		reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryNone
+	reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefunded
+	reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryDelivered
+	reservation.BookingRevision++
+	if !release {
+		return nil
+	}
+	reservation.State = bookiusdto.ReservationRefunded
+	if err := deleteHeld(tx, ctx, dbo); err != nil {
+		return err
+	}
+	logus.Infof(ctx, "%s: %s", msgCompetitionEntryReleasedOnRefund, competitionEntryRefundFacts(note, reservation))
+	return nil
+}
+
+// Stable log messages, so operators can search and alert on them.
+const (
+	msgCompetitionEntryPartialRefundKept = "bookius competition entry: partial refund is goodwill, entry kept"
+	msgCompetitionEntryReleasedOnRefund  = "bookius competition entry: full refund, entry released"
+)
+
+// competitionEntryRefundFacts are the facts an operator needs, quoted so event
+// values cannot forge log text. No participant or payer identifiers.
+func competitionEntryRefundFacts(note bookiusdto.SettlementNotification, reservation *bookiusdto.CompetitionEntryReservation) string {
+	return fmt.Sprintf("reservationID=%q settlementID=%q settlementRef=%q amount=%d currency=%q entryAmount=%d entryCurrency=%q",
+		note.ReservationID, note.SettlementID, note.SettlementReference, note.AmountMinor, note.Currency, reservation.AmountMinor, reservation.Currency)
 }
 
 func (f *Facade) GetCompetitionEntryReservation(ctx context.Context, id bookiusdto.CompetitionEntryReservationID) (bookiusdto.CompetitionEntryReservation, error) {
@@ -739,6 +785,23 @@ func deleteHeld(tx dal.ReadwriteTransaction, ctx context.Context, dbo *models4bo
 	}
 	return tx.Set(ctx, target.Record)
 }
+
+// initCompetitionEntryTargetMaps restores maps a stored target may lack: the
+// held map is omitempty, so it is absent once its last hold is released (for
+// example after a confirmation or a released refund), and writing to a nil map
+// would panic on the next booking.
+func initCompetitionEntryTargetMaps(target *models4bookius.CompetitionEntryTargetDbo) {
+	if target.ActiveReservation == nil {
+		target.ActiveReservation = map[string]string{}
+	}
+	if target.HeldReservation == nil {
+		target.HeldReservation = map[string]string{}
+	}
+	if target.OccupiedReservation == nil {
+		target.OccupiedReservation = map[string]string{}
+	}
+}
+
 func isTerminal(state bookiusdto.ReservationState) bool {
 	// A confirmed entry remains the durable one-booking-per-target-and-entry
 	// claim. It frees only its temporary hold, not the uniqueness index.
