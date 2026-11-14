@@ -68,6 +68,13 @@ type CompetitionEntryOptions struct {
 	CancellationValidator bookiusdto.CompetitionEntryCancellationValidator
 	Payments              CompetitionEntryPaymentPort
 	ConfirmationSink      CompetitionEntryConfirmationSink
+	// ReleaseOnFullRefund lets a full provider refund release a confirmed
+	// entry (founder rule 2026-11-14: a full refund cancels the service).
+	// OFF by default: Competios has no way yet to remove the Entry it created
+	// on confirmation, so releasing the place in Bookius alone would let the
+	// freed place be sold again while the refunded Entry stays (over-booking).
+	// Switch it on once Competios handles a release.
+	ReleaseOnFullRefund bool
 }
 
 func (f *Facade) SetCompetitionEntryOptions(options CompetitionEntryOptions) {
@@ -122,9 +129,6 @@ func (f *Facade) ReserveCompetitionEntry(ctx context.Context, req bookiusdto.Com
 			}
 			newTarget = true
 			target.Data.Capacity = admission.Capacity
-			target.Data.ActiveReservation = map[string]string{}
-			target.Data.HeldReservation = map[string]string{}
-			target.Data.OccupiedReservation = map[string]string{}
 		}
 		initCompetitionEntryTargetMaps(target.Data)
 		entryKey := req.EntryReference
@@ -345,7 +349,7 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 		}
 		if note.Status == bookiusdto.SettlementRefunded {
 			entry.Data.SettlementReceipts[string(note.SettlementID)] = receipt
-			if err := applyCompetitionEntryRefundTx(ctx, tx, entry.Data, note); err != nil {
+			if err := applyCompetitionEntryRefundTx(ctx, tx, entry.Data, note, f.competitionEntry.ReleaseOnFullRefund); err != nil {
 				return err
 			}
 			result = entry.Data.Reservation
@@ -400,7 +404,20 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 // claim freed. A full refund Bookius delivered itself (cancellation, or the
 // refund of an extra payment on a confirmed entry) only records the payment as
 // refunded, as before. It uses existing fields only.
-func applyCompetitionEntryRefundTx(ctx context.Context, tx dal.ReadwriteTransaction, dbo *models4bookius.CompetitionEntryReservationDbo, note bookiusdto.SettlementNotification) error {
+//
+// The host reports the charge's CUMULATIVE refunded amount in AmountMinor when
+// the provider gives one, so several partials that add up to the fee count as
+// full. Known limits: a dashboard refund of an EXTRA charge on the same
+// reservation, processed before that charge's "paid" event, cannot be told
+// apart from a refund of the entry's own charge (the note does not identify
+// the refunded payment); and once Bookius has delivered any refund for a
+// confirmed entry (for example of a stale checkout), a later full refund of
+// the entry's own payment is recorded but does not release it (it fails
+// toward keeping the place).
+//
+// release=false (CompetitionEntryOptions.ReleaseOnFullRefund off) records the
+// refund and keeps the entry, logged, until Competios can remove its Entry.
+func applyCompetitionEntryRefundTx(ctx context.Context, tx dal.ReadwriteTransaction, dbo *models4bookius.CompetitionEntryReservationDbo, note bookiusdto.SettlementNotification, releaseEnabled bool) error {
 	reservation := &dbo.Reservation
 	if note.Currency != reservation.Currency || note.AmountMinor < reservation.AmountMinor {
 		logus.Warningf(ctx, "%s: %s", msgCompetitionEntryPartialRefundKept, competitionEntryRefundFacts(note, reservation))
@@ -415,6 +432,10 @@ func applyCompetitionEntryRefundTx(ctx context.Context, tx dal.ReadwriteTransact
 	if !release {
 		return nil
 	}
+	if !releaseEnabled {
+		logus.Warningf(ctx, "%s: %s", msgCompetitionEntryReleaseOff, competitionEntryRefundFacts(note, reservation))
+		return nil
+	}
 	reservation.State = bookiusdto.ReservationRefunded
 	if err := deleteHeld(tx, ctx, dbo); err != nil {
 		return err
@@ -427,6 +448,7 @@ func applyCompetitionEntryRefundTx(ctx context.Context, tx dal.ReadwriteTransact
 const (
 	msgCompetitionEntryPartialRefundKept = "bookius competition entry: partial refund is goodwill, entry kept"
 	msgCompetitionEntryReleasedOnRefund  = "bookius competition entry: full refund, entry released"
+	msgCompetitionEntryReleaseOff        = "bookius competition entry: full refund, entry NOT released (release off until Competios can remove the Entry)"
 )
 
 // competitionEntryRefundFacts are the facts an operator needs, quoted so event
@@ -778,10 +800,14 @@ func deleteHeld(tx dal.ReadwriteTransaction, ctx context.Context, dbo *models4bo
 	if err := tx.Get(ctx, target.Record); err != nil {
 		return err
 	}
-	delete(target.Data.HeldReservation, dbo.Reservation.EntryReference)
+	// Delete only claims that still belong to THIS reservation: after a
+	// cancellation the same entry may have booked again, and its new claim
+	// must survive a late action on the old reservation.
+	key, id := dbo.Reservation.EntryReference, string(dbo.Reservation.ID)
+	deleteOwnedClaim(target.Data.HeldReservation, key, id)
 	if isTerminal(dbo.Reservation.State) {
-		delete(target.Data.OccupiedReservation, dbo.Reservation.EntryReference)
-		delete(target.Data.ActiveReservation, dbo.Reservation.EntryReference)
+		deleteOwnedClaim(target.Data.OccupiedReservation, key, id)
+		deleteOwnedClaim(target.Data.ActiveReservation, key, id)
 	}
 	return tx.Set(ctx, target.Record)
 }
@@ -799,6 +825,12 @@ func initCompetitionEntryTargetMaps(target *models4bookius.CompetitionEntryTarge
 	}
 	if target.OccupiedReservation == nil {
 		target.OccupiedReservation = map[string]string{}
+	}
+}
+
+func deleteOwnedClaim(claims map[string]string, key, reservationID string) {
+	if claims[key] == reservationID {
+		delete(claims, key)
 	}
 }
 
