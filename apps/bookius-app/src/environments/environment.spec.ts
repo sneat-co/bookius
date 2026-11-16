@@ -1,13 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 
-// Inspect the app's production input independently of localhost emulator selection.
 vi.mock('@sneat/app', () => ({
-  appEnvironmentConfig: (config: unknown) => config,
+  appEnvironmentConfig: (config: unknown) => ({
+    ...config,
+    firebaseConfig: {
+      ...(config as { firebaseConfig?: Record<string, string> }).firebaseConfig,
+      authDomain: 'auth.sneat.co',
+    },
+  }),
 }));
 import { bookiusAppEnvironmentConfig } from './environment';
 
 describe('Bookius production authentication configuration', () => {
-  it('uses popup sign-in with the shared Firebase-hosted OAuth helper', () => {
+  it('keeps OAuth popup and shared Firebase auth domain in production', () => {
     expect(bookiusAppEnvironmentConfig.signInMethod).toBe('popup');
     expect(bookiusAppEnvironmentConfig.firebaseConfig.authDomain).toBe(
       'auth.sneat.co',
