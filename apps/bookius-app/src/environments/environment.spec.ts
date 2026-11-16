@@ -1,18 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@sneat/app', () => ({
-  appEnvironmentConfig: (config: unknown) => ({
-    ...config,
-    firebaseConfig: {
-      ...(config as { firebaseConfig?: Record<string, string> }).firebaseConfig,
-      authDomain: 'auth.sneat.co',
-    },
-  }),
-}));
-import { bookiusAppEnvironmentConfig } from './environment';
-
 describe('Bookius production authentication configuration', () => {
-  it('keeps OAuth popup and shared Firebase auth domain in production', () => {
+  it('keeps OAuth popup and shared Firebase auth domain in production', async () => {
+    vi.stubGlobal('location', new URL('https://bookius.sneat.co'));
+    vi.resetModules();
+
+    const { bookiusAppEnvironmentConfig } = await import('./environment');
+
     expect(bookiusAppEnvironmentConfig.signInMethod).toBe('popup');
     expect(bookiusAppEnvironmentConfig.firebaseConfig.authDomain).toBe(
       'auth.sneat.co',
@@ -20,5 +14,7 @@ describe('Bookius production authentication configuration', () => {
     expect(bookiusAppEnvironmentConfig.firebaseConfig.projectId).toBe(
       'sneat-eur3-1',
     );
+
+    vi.unstubAllGlobals();
   });
 });
