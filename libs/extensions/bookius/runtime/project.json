@@ -47,5 +47,8 @@
         "runnerConfig": "libs/extensions/bookius/runtime/vitest.config.ts"
       }
     },
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
   }
 }
