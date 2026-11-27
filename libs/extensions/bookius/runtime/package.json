@@ -22,7 +22,7 @@
     "@sneat/extension-bookius-contract": "^0.5.0",
     "@sneat/api": "^0.27.53",
     "vitest": "^4.0.9",
-    "firebase": "12.18.0"
+    "firebase": "^12.18.0"
   },
   "sideEffects": false
 }
