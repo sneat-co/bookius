@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
@@ -478,7 +477,7 @@ func TestCompetitionEntry_ExpiryNeverTransitionsConfirmed(t *testing.T) {
 // successfully.
 func TestCompetitionEntry_SettlementRetryDoesNotLeakStaleRefundIntoConfirmedBranch(t *testing.T) {
 	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	fixture := &competitionEntryRetryFractureDB{DB: db}
 	payments, sink := new(competitionEntryTestPayments), new(competitionEntryTestSink)
 	f := newCompetitionEntryTestFacadeWithDB(fixture, &now, competitionEntryAdmission(2500, false), payments, sink)
@@ -547,7 +546,7 @@ func TestCompetitionEntry_SettlementRetryDoesNotLeakStaleRefundIntoConfirmedBran
 // refund driven by the first, rolled-back attempt's stale decision.
 func TestCompetitionEntry_ExpireRetryDoesNotLeakStaleRefundIntoIdempotentReplay(t *testing.T) {
 	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	fixture := &competitionEntryRetryFractureDB{DB: db}
 	payments, sink := new(competitionEntryTestPayments), new(competitionEntryTestSink)
 	f := newCompetitionEntryTestFacadeWithDB(fixture, &now, competitionEntryAdmission(2500, false), payments, sink)
@@ -616,7 +615,7 @@ func TestCompetitionEntry_ExpireRetryDoesNotLeakStaleRefundIntoIdempotentReplay(
 // idempotent no-op branch, which never touches needsRefund.
 func TestCompetitionEntry_CancelRetryDoesNotLeakStaleRefundIntoIdempotentReplay(t *testing.T) {
 	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	fixture := &competitionEntryRetryFractureDB{DB: db}
 	payments, sink := new(competitionEntryTestPayments), new(competitionEntryTestSink)
 	f := newCompetitionEntryTestFacadeWithDB(fixture, &now, competitionEntryAdmission(2500, false), payments, sink)
