@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  zone.js: '-'
   '@angular-devkit/core': 22.1.6
   '@angular-devkit/schematics': 22.1.6
   '@angular/router': 22.1.4
@@ -373,10 +374,6 @@ packages:
       '@angular-devkit/architect': '>=0.1700.0 < 0.2300.0 || >=0.2200.0 < 0.2300.0'
       '@angular-devkit/schematics': 22.1.6
       vitest: ^1.3.1 || ^2.0.0 || ^3.0.0 || ^4.0.0
-      zone.js: '>=0.14.0'
-    peerDependenciesMeta:
-      zone.js:
-        optional: true
 
   '@angular-devkit/architect@0.2201.6':
     resolution: {integrity: sha512-oGQEdof2/1bZk58PN9dvpGi8pvtbgE5vkP1xRtCqN8dSVxwre1l0pKynOj/Uge1KxjCvs4c1QrQu0vsAnY0vpg==}
@@ -583,11 +580,8 @@ packages:
     peerDependencies:
       '@angular/compiler': 22.1.4
       rxjs: ^6.5.3 || ^7.4.0
-      zone.js: ~0.15.0 || ~0.16.0
     peerDependenciesMeta:
       '@angular/compiler':
-        optional: true
-      zone.js:
         optional: true
 
   '@angular/forms@22.1.4':
@@ -2443,10 +2437,6 @@ packages:
       '@angular/forms': 22.1.4
       '@angular/router': 22.1.4
       rxjs: '>=7.5.0'
-      zone.js: '>=0.13.0'
-    peerDependenciesMeta:
-      zone.js:
-        optional: true
 
   '@ionic/core@9.0.1':
     resolution: {integrity: sha512-70fIYFxGuBFYOanWIl1PF3/emB+xVQjLQ9OZqgI+9ki8nEZH1y90YkTtAmleLl2jTx6TUpSaJpdUnzkBreIt7w==}
