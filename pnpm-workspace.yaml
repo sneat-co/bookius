@@ -2,17 +2,17 @@ overrides:
   # zone.js was eliminated fleet-wide (2026-08-25); keep it unresolvable even
   # when @angular/core declares it as an optional peer.
   'zone.js': '-'
-  '@angular-devkit/core': 22.1.6
-  '@angular-devkit/schematics': 22.1.6
-  '@angular/router': 22.2.1
-  '@angular/platform-server': 22.2.1
-  '@angular/platform-browser-dynamic': 22.1.4
-  '@angular/platform-browser': 22.1.4
-  '@angular/forms': 22.1.4
-  '@angular/core': 22.1.4
-  '@angular/compiler': 22.1.4
-  '@angular/common': 22.1.4
-  '@angular/animations': 22.1.4
+  '@angular-devkit/core': 22.3.0
+  '@angular-devkit/schematics': 22.3.0
+  '@angular/router': 22.3.0
+  '@angular/platform-server': 22.3.0
+  '@angular/platform-browser-dynamic': 22.3.0
+  '@angular/platform-browser': 22.3.0
+  '@angular/forms': 22.3.0
+  '@angular/core': 22.3.0
+  '@angular/compiler': 22.3.0
+  '@angular/common': 22.3.0
+  '@angular/animations': 22.3.0
   '@sneat/api-firebase-auth': 0.27.53
   '@sneat/api-public': 0.27.53
   '@sneat/api': 0.27.53
