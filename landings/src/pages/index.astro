@@ -23,6 +23,36 @@ const steps = [
   brandTld=".app"
   ctaLabel="Vendor sign in"
 >
+  <script type="application/ld+json" set:html={JSON.stringify({
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "name": "book-online.app",
+        "url": "https://book-online.app/",
+        "publisher": {
+          "@id": "https://sneat.co/#organization"
+        }
+      },
+      {
+        "@type": "Organization",
+        "name": "Sneat Co.",
+        "url": "https://sneat.co",
+        "@id": "https://sneat.co/#organization"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "book-online.app",
+        "url": "https://book-online.app/",
+        "publisher": {
+          "@id": "https://sneat.co/#organization"
+        },
+        "description": "book-online.app is the public booking doorway for Sneat vendors.",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web"
+      }
+    ]
+  })} />
   <section class="portal-hero">
     <div class="container hero-grid">
       <div>
