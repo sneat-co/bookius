@@ -28,6 +28,36 @@ const boundaries = [
   footerDescription="Booking infrastructure for public booking pages, reservations and Sneat Spaces."
   legalText="© 2026 Bookius · part of Sneat.co."
 >
+  <script type="application/ld+json" set:html={JSON.stringify({
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "name": "Bookius",
+        "url": "https://bookius.app/",
+        "publisher": {
+          "@id": "https://sneat.co/#organization"
+        }
+      },
+      {
+        "@type": "Organization",
+        "name": "Sneat Co.",
+        "url": "https://sneat.co",
+        "@id": "https://sneat.co/#organization"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "Bookius",
+        "url": "https://bookius.app/",
+        "publisher": {
+          "@id": "https://sneat.co/#organization"
+        },
+        "description": "Bookius gives professionals, teams, organisations, communities and small businesses public booking pages without duplicating calendars, contacts or resource ownership.",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web"
+      }
+    ]
+  })} />
   <section class="hero">
     <div class="container">
       <p class="eyebrow">Booking infrastructure for Sneat</p>
