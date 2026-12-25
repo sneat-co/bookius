@@ -17,13 +17,14 @@ func NewVendorBotKey(code string) *record.Key {
 }
 
 // NewVendorBotEntry builds an empty vendor bot entry for the given code.
-func NewVendorBotEntry(code string) (entry VendorBotEntry) {
-	key := NewVendorBotKey(code)
-	entry.ID = code
-	entry.FullID = code
-	entry.Key = key
-	entry.Data = new(models4bookius.VendorBotDbo)
-	entry.Record = record.NewRecordWithData(key, entry.Data)
+func NewVendorBotEntry(code string) VendorBotEntry {
+	return newEntry(code, code, NewVendorBotKey(code), new(models4bookius.VendorBotDbo))
+}
+
+// newEntry ties an empty record to its key and IDs.
+func newEntry[D any](id, fullID string, key *record.Key, data *D) (entry record.DataWithID[string, *D]) {
+	entry.ID, entry.FullID, entry.Key, entry.Data = id, fullID, key, data
+	entry.Record = record.NewRecordWithData(key, data)
 	return
 }
 

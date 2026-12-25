@@ -167,8 +167,7 @@ func (h Handler) createBookingType(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body createBookingTypeRequestBody
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid booking type request")
+	if !readBody(w, r, 32<<10, &body, "invalid booking type request") {
 		return
 	}
 	if err := facade4bookius.ValidateBookingSpaceID(body.SpaceID); err != nil {
@@ -268,8 +267,7 @@ type bookingView struct {
 // under the "account required" carve-out.
 func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 	var body createBookingRequestBody
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid booking request")
+	if !readBody(w, r, 32<<10, &body, "invalid booking request") {
 		return
 	}
 	if err := facade4bookius.ValidateBookingSpaceID(body.SpaceID); err != nil {
@@ -286,14 +284,9 @@ func (h Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "unable to create booking")
 		return
 	}
-	var verified *facade4bookius.VerifiedContact
-	if resolver, ok := h.identity.(VerifiedEmailIdentity); ok && bearerToken(r) != "" {
-		uid, email, confirmed, valid := resolver.VerifiedEmail(r.Context(), bearerToken(r))
-		if !valid {
-			writeError(w, 401, "sign in again to book")
-			return
-		}
-		verified = &facade4bookius.VerifiedContact{UID: uid, Email: email, Verified: confirmed}
+	verified, ok := h.verifiedContact(w, r)
+	if !ok {
+		return
 	}
 	created, err := f.CreateBooking(r.Context(), facade4bookius.CreateBookingRequest{VerifiedContact: verified,
 		RequestID:     body.RequestID,
@@ -363,6 +356,30 @@ func writeBookingError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, "unable to create booking")
 	}
+}
+
+// verifiedContact identifies the signed-in visitor making a booking, nil for an
+// anonymous one. It answers a request with an invalid token itself.
+func (h Handler) verifiedContact(w http.ResponseWriter, r *http.Request) (contact *facade4bookius.VerifiedContact, ok bool) {
+	resolver, ok := h.identity.(VerifiedEmailIdentity)
+	if !ok || bearerToken(r) == "" {
+		return nil, true
+	}
+	uid, email, confirmed, valid := resolver.VerifiedEmail(r.Context(), bearerToken(r))
+	if !valid {
+		writeError(w, http.StatusUnauthorized, "sign in again to book")
+		return nil, false
+	}
+	return &facade4bookius.VerifiedContact{UID: uid, Email: email, Verified: confirmed}, true
+}
+
+// readBody decodes a size-limited JSON body, answering a malformed one itself.
+func readBody(w http.ResponseWriter, r *http.Request, limit int64, body any, invalid string) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(body); err != nil {
+		writeError(w, http.StatusBadRequest, invalid)
+		return false
+	}
+	return true
 }
 
 func bearerToken(r *http.Request) string {

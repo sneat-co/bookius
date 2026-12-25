@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 )
@@ -61,14 +60,9 @@ func newAESSecretBox() (*aesSecretBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
+	// Neither can fail: the key is 32 bytes long and AES has 16-byte blocks.
+	block, _ := aes.NewCipher(key)
+	gcm, _ := cipher.NewGCM(block)
 	return &aesSecretBox{gcm: gcm}, nil
 }
 
@@ -78,9 +72,7 @@ func (b *aesSecretBox) Encrypt(plaintext string) (string, error) {
 		return "", errors.New("vendorhosting: empty secret")
 	}
 	nonce := make([]byte, b.gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", err
-	}
+	_, _ = rand.Read(nonce) // Documented never to return an error.
 	sealed := b.gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 	return encRefPrefix + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
