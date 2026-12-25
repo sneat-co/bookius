@@ -504,7 +504,7 @@ func TestStorageFailuresAreReportedAndRepeatable(t *testing.T) {
 			}
 			w.sink.err = nil
 			extra := note
-			extra.SettlementID, extra.SettlementReference = "paid:pi_2", "cs_2"
+			extra.SettlementID, extra.SettlementReference, extra.RefundReference = "paid:pi_2", "cs_2", "pi_2"
 			w.payments.refundErr = errors.New("refund timeout")
 			if err := ran(w.RecordCompetitionEntrySettlement(ctx, extra)); !errors.Is(err, w.payments.refundErr) {
 				t.Fatal(err)

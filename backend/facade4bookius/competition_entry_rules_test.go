@@ -402,16 +402,16 @@ func TestReservationIndexesBackEachOtherUp(t *testing.T) {
 func TestRetriesRepeatTheSameRefundAttempt(t *testing.T) {
 	w := newCompetitionWorld(t, 2500, false)
 	changeReservation(t, w.Facade, w.entry.ID, func(d *models4bookius.CompetitionEntryReservationDbo) {
-		d.Reservation.PaymentState, d.Reservation.RefundDelivery, d.RefundReference = bookiusdto.CompetitionEntryPaymentRefundPending, bookiusdto.CompetitionEntryDeliveryFailed, "pi_9"
+		d.Reservation.PaymentState, d.Reservation.RefundDelivery = bookiusdto.CompetitionEntryPaymentRefundPending, bookiusdto.CompetitionEntryDeliveryFailed
 		d.SettlementReceipts = map[string]models4bookius.CompetitionEntrySettlementReceiptDbo{"paid:0": {Completed: true}}
-		for _, id := range []string{"paid:4", "paid:2", "paid:1", "paid:3", "paid:5"} {
-			d.SettlementReceipts[id] = models4bookius.CompetitionEntrySettlementReceiptDbo{}
+		for _, n := range []string{"3", "2", "1"} {
+			d.SettlementReceipts["paid:"+n] = models4bookius.CompetitionEntrySettlementReceiptDbo{RefundReference: "pi_" + n}
 		}
 	})
 	w.payments.refundErr = errors.New("refund timeout")
 	var want []string
 	for range 10 {
-		want = append(want, "settlement:paid:1")
+		want = append(want, "settlement:paid:1", "settlement:paid:2", "settlement:paid:3")
 		if err := w.RetryCompetitionEntryActions(ctx, w.entry.ID); !errors.Is(err, w.payments.refundErr) {
 			t.Fatal(err)
 		}
