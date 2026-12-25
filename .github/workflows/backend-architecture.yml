@@ -49,7 +49,7 @@ jobs:
     needs: dependency-direction
     runs-on: ${{ fromJSON((github.event.repository.private && vars.CI_RUNS_ON) || '"ubuntu-latest"') }}
     env:
-      MIN_BOTAPP_COVERAGE: "80.0"
+      MIN_BOTAPP_COVERAGE: "100.0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -83,5 +83,5 @@ jobs:
       GOPRIVATE: github.com/sneat-co
       goprivate_git_host: github.com/sneat-co
       tag_prefix: backend/v
-      # Measured post-extraction at 47.6%. This floor may only increase.
-      min_test_coverage_percent: 47.5
+      # Every statement is covered. This floor may only increase.
+      min_test_coverage_percent: 100
