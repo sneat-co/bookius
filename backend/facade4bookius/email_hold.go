@@ -3,6 +3,7 @@ package facade4bookius
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -38,15 +39,19 @@ func (f *Facade) createEmailHold(ctx context.Context, req CreateBookingRequest) 
 	if req.RequestID == "" {
 		req.RequestID = capability()
 	}
-	if len(req.RequestID) < 32 || len(req.RequestID) > 200 {
+	if !isPrivateRequestID(req.RequestID) {
 		return Booking{}, validation.NewErrBadRequestFieldValue("requestID", "private retry identifier required")
 	}
 	if contact := req.VerifiedContact; contact != nil && contact.UID != "" && contact.Verified && strings.EqualFold(strings.TrimSpace(contact.Email), req.VisitorEmail) {
 		originalFingerprint := bookingFingerprint(req)
-		if existing, readErr := f.GetBooking(ctx, req.SpaceID, calendarBookingID(req)); readErr == nil && existing.UserID != "" && existing.UserID != contact.UID {
+		existing, readErr := f.GetBooking(ctx, req.SpaceID, calendarBookingID(req))
+		if readErr != nil && !errors.Is(readErr, ErrBookingNotFound) {
+			return Booking{}, readErr
+		}
+		if readErr == nil && existing.UserID != "" && existing.UserID != contact.UID {
 			return Booking{}, ErrCalendarAuth
 		}
-		if existing, readErr := f.GetBooking(ctx, req.SpaceID, calendarBookingID(req)); readErr == nil && existing.State == models4bookius.BookingStateAwaitingConfirmation {
+		if readErr == nil && existing.State == models4bookius.BookingStateAwaitingConfirmation {
 			if existing.RequestFingerprint != originalFingerprint {
 				return Booking{}, ErrCalendarAuth
 			}
@@ -74,7 +79,7 @@ func (f *Facade) createEmailHold(ctx context.Context, req CreateBookingRequest) 
 			_ = f.sendVerification(ctx, t, existing)
 		}
 		return f.GetBooking(ctx, existing.SpaceID, existing.ID)
-	} else if !errorsIsNotFound(e) {
+	} else if !errors.Is(e, ErrBookingNotFound) {
 		return Booking{}, e
 	}
 	c, e := f.loadConnection(ctx, t.SpaceID, t.OwnerUserID)
@@ -100,7 +105,6 @@ func (f *Facade) createEmailHold(ctx context.Context, req CreateBookingRequest) 
 	_ = f.sendVerification(ctx, t, b)
 	return f.GetBooking(ctx, b.SpaceID, b.ID)
 }
-func errorsIsNotFound(e error) bool { return e == ErrBookingNotFound }
 
 // FinaliseEmailBooking requires identity from a verified Firebase token, never
 // an email/UID supplied by the request body. Expiry only releases capacity: a
@@ -122,21 +126,17 @@ func (f *Facade) FinaliseEmailBooking(ctx context.Context, uid, email, handle, i
 	}
 	if b.State == models4bookius.BookingStateConfirmed {
 		if b.UserID == "" {
-			e = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-				r := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
-				if e := tx.Get(ctx, r.Record); e != nil {
-					return e
+			e = f.updateBooking(ctx, b.SpaceID, b.ID, func(dbo *models4bookius.BookingDbo) (bool, error) {
+				if dbo.State != models4bookius.BookingStateConfirmed {
+					return false, ErrBookingSlotFull
 				}
-				if r.Data.State != models4bookius.BookingStateConfirmed {
-					return ErrBookingSlotFull
+				if dbo.UserID != "" && dbo.UserID != uid {
+					return false, ErrCalendarAuth
 				}
-				if r.Data.UserID != "" && r.Data.UserID != uid {
-					return ErrCalendarAuth
-				}
-				r.Data.UserID = uid
-				r.Data.UpdatedAt = f.now()
-				b = Booking{ID: b.ID, BookingDbo: *r.Data}
-				return tx.Set(ctx, r.Record)
+				dbo.UserID = uid
+				dbo.UpdatedAt = f.now()
+				b = Booking{ID: b.ID, BookingDbo: *dbo}
+				return true, nil
 			})
 			if e != nil {
 				return PublicConfirmation{}, e
@@ -149,10 +149,7 @@ func (f *Facade) FinaliseEmailBooking(ctx context.Context, uid, email, handle, i
 		if e != nil {
 			return PublicConfirmation{}, e
 		}
-		b, e = f.reconcileCalendarBooking(ctx, b, c)
-		if e != nil {
-			return PublicConfirmation{}, e
-		}
+		b = f.reconcileCalendarBooking(ctx, b, c)
 		if b.State == models4bookius.BookingStateConfirmed {
 			_ = f.sendBookingConfirmations(ctx, t, b, false)
 		}
@@ -186,13 +183,7 @@ func (f *Facade) FinaliseEmailBooking(ctx context.Context, uid, email, handle, i
 		if e := tx.Get(ctx, typ.Record); e != nil {
 			return e
 		}
-		allowed := false
-		for _, slot := range publicSlots(*typ.Data, int(b.RequestedSlot.End.Sub(b.RequestedSlot.Start)/time.Minute)) {
-			if slot.Start.After(now) && slot.Start.Equal(b.RequestedSlot.Start) && slot.End.Equal(b.RequestedSlot.End) {
-				allowed = true
-			}
-		}
-		if !allowed {
+		if !isPublishedSlot(*typ.Data, b.RequestedSlot, now) {
 			return ErrBookingSlotFull
 		}
 		lock := dal4bookius.NewBookingTypeLockEntry(b.SpaceID, b.BookingTypeID)
@@ -207,29 +198,19 @@ func (f *Facade) FinaliseEmailBooking(ctx context.Context, uid, email, handle, i
 		if current.Generation != c.Generation || current.Disconnecting {
 			return ErrCalendarAuth
 		}
-		overlaps, e := listBookingsWith(ctx, tx, b.SpaceID, func(v *models4bookius.BookingDbo) bool {
-			return v.BookingTypeID == b.BookingTypeID && (v.State != models4bookius.BookingStateAwaitingConfirmation || v.HoldUntil.After(now)) && v.RequestedSlot.Start.Before(b.RequestedSlot.End) && b.RequestedSlot.Start.Before(v.RequestedSlot.End)
-		})
+		clash, e := overlappingBooking(ctx, tx, b.SpaceID, b.BookingTypeID, b.ID, b.RequestedSlot, now)
 		if e != nil {
 			return e
 		}
-		for _, other := range overlaps {
-			if other.ID != b.ID {
-				return ErrBookingSlotFull
-			}
+		if clash {
+			return ErrBookingSlotFull
 		}
 		target := dal4bookius.NewBookingSlotTargetEntry(b.SpaceID, bookingSlotTargetKey(b.BookingTypeID, b.RequestedSlot))
 		if e := tx.Get(ctx, target.Record); e != nil {
 			return e
 		}
-		for occupied := range target.Data.OccupiedBookings {
-			held := dal4bookius.NewBookingEntry(b.SpaceID, occupied)
-			if e := tx.Get(ctx, held.Record); e != nil {
-				return e
-			}
-			if held.Data.State == models4bookius.BookingStateAwaitingConfirmation && !held.Data.HoldUntil.After(now) {
-				delete(target.Data.OccupiedBookings, occupied)
-			}
+		if e := releaseExpiredHolds(ctx, tx, b.SpaceID, target.Data, now); e != nil {
+			return e
 		}
 		if !target.Data.OccupiedBookings[b.ID] && len(target.Data.OccupiedBookings) >= target.Data.Capacity {
 			return ErrBookingSlotFull
@@ -276,10 +257,7 @@ func (f *Facade) FinaliseEmailBooking(ctx context.Context, uid, email, handle, i
 		return PublicConfirmation{}, ErrCalendarAuth
 	}
 	if b.State == models4bookius.BookingStatePendingCalendar {
-		b, e = f.reconcileCalendarBooking(ctx, b, c)
-		if e != nil {
-			return PublicConfirmation{}, e
-		}
+		b = f.reconcileCalendarBooking(ctx, b, c)
 	}
 	if b.State == models4bookius.BookingStateConfirmed {
 		_ = f.sendBookingConfirmations(ctx, t, b, false)

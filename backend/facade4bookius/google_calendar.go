@@ -19,6 +19,7 @@ import (
 	"github.com/dal-go/record"
 	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/googlecalendar"
+	"github.com/sneat-co/bookius/backend/models4bookius"
 )
 
 var ErrCalendarPending = errors.New("calendar bookings are pending; retry them before changing calendars or disconnecting")
@@ -76,9 +77,7 @@ type CalendarStatus struct {
 func digest(s string) string { v := sha256.Sum256([]byte(s)); return hex.EncodeToString(v[:]) }
 func capability() string {
 	b := make([]byte, 32)
-	if _, e := rand.Read(b); e != nil {
-		panic("secure randomness unavailable")
-	}
+	_, _ = rand.Read(b) // Documented never to return an error.
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func connectionRecord(space, owner string) record.Record {
@@ -114,14 +113,25 @@ func (f *Facade) loadConnection(ctx context.Context, space, owner string) (*cale
 	}
 	return r.Data().(*calendarConnection), nil
 }
+
+// updateConnection changes a stored calendar connection.
+func (f *Facade) updateConnection(ctx context.Context, space, owner string, change func(*calendarConnection) error) error {
+	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		r := connectionRecord(space, owner)
+		if e := tx.Get(ctx, r); e != nil {
+			return e
+		}
+		if e := change(r.Data().(*calendarConnection)); e != nil {
+			return e
+		}
+		return tx.Set(ctx, r)
+	})
+}
 func credentialAAD(space, subject string) []byte {
 	return []byte("bookius/google-calendar/v1/" + space + "/" + subject)
 }
 func (f *Facade) sealToken(space, subject string, t googlecalendar.Token) ([]byte, error) {
-	b, e := json.Marshal(t)
-	if e != nil {
-		return nil, ErrCalendarAuth
-	}
+	b, _ := json.Marshal(t) // Token has only strings and a number.
 	return f.googleCalendar.Cipher.Seal(b, credentialAAD(space, subject))
 }
 func (f *Facade) openToken(space string, c *calendarConnection) (googlecalendar.Token, error) {
@@ -163,18 +173,13 @@ func (f *Facade) accessToken(ctx context.Context, space, owner string, c *calend
 	if e != nil {
 		return "", ErrCalendarAuth
 	}
-	e = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		r := connectionRecord(space, owner)
-		if e := tx.Get(ctx, r); e != nil {
-			return e
-		}
-		v := r.Data().(*calendarConnection)
+	e = f.updateConnection(ctx, space, owner, func(v *calendarConnection) error {
 		if v.Generation != c.Generation || v.Subject != c.Subject {
 			return ErrCalendarAuth
 		}
 		v.EncryptedToken = encrypted
 		v.ExpiresAt = f.now().Add(time.Duration(next.ExpiresIn) * time.Second)
-		return tx.Set(ctx, r)
+		return nil
 	})
 	if e != nil {
 		return "", e
@@ -334,7 +339,7 @@ func (f *Facade) GoogleCalendarStatus(ctx context.Context, owner, handle string)
 	status.Connected = true
 	status.Email = c.Email
 	status.WriteCalendar = c.WriteCalendar
-	status.ConflictCalendars = c.ConflictCalendars
+	status.ConflictCalendars = append(status.ConflictCalendars, c.ConflictCalendars...)
 	status.Pending = c.Pending
 	access, e := f.accessToken(ctx, typ.SpaceID, owner, c)
 	if e != nil {
@@ -346,7 +351,7 @@ func (f *Facade) GoogleCalendarStatus(ctx context.Context, owner, handle string)
 		status.Reconnect = true
 		return status, nil
 	}
-	status.Calendars = calendars
+	status.Calendars = append(status.Calendars, calendars...)
 	return status, nil
 }
 func (f *Facade) SelectGoogleCalendars(ctx context.Context, owner, handle, write string, conflicts []string) error {
@@ -393,12 +398,7 @@ func (f *Facade) SelectGoogleCalendars(ctx context.Context, owner, handle, write
 	if len(conflicts) > 50 {
 		return ErrCalendarAuth
 	}
-	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		r := connectionRecord(typ.SpaceID, owner)
-		if e := tx.Get(ctx, r); e != nil {
-			return e
-		}
-		v := r.Data().(*calendarConnection)
+	return f.updateConnection(ctx, typ.SpaceID, owner, func(v *calendarConnection) error {
 		if v.Generation != c.Generation || v.Disconnecting {
 			return ErrCalendarAuth
 		}
@@ -408,7 +408,7 @@ func (f *Facade) SelectGoogleCalendars(ctx context.Context, owner, handle, write
 		v.WriteCalendar = write
 		v.ConflictCalendars = conflicts
 		v.Generation = capability()
-		return tx.Set(ctx, r)
+		return nil
 	})
 }
 func (f *Facade) DisconnectGoogleCalendar(ctx context.Context, owner, handle string) error {
@@ -432,17 +432,12 @@ func (f *Facade) DisconnectGoogleCalendar(ctx context.Context, owner, handle str
 	}
 	// Freeze new reservations before revocation; retain encrypted tokens on
 	// provider failure so Disconnect can safely be retried after a restart.
-	e = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		r := connectionRecord(typ.SpaceID, owner)
-		if e := tx.Get(ctx, r); e != nil {
-			return e
-		}
-		v := r.Data().(*calendarConnection)
+	e = f.updateConnection(ctx, typ.SpaceID, owner, func(v *calendarConnection) error {
 		if v.Generation != c.Generation || v.Pending > 0 {
 			return ErrCalendarPending
 		}
 		v.Disconnecting = true
-		return tx.Set(ctx, r)
+		return nil
 	})
 	if e != nil {
 		return e
@@ -450,17 +445,12 @@ func (f *Facade) DisconnectGoogleCalendar(ctx context.Context, owner, handle str
 	if e = f.googleCalendar.Provider.Revoke(ctx, t.RefreshToken); e != nil {
 		return e
 	}
-	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		r := connectionRecord(typ.SpaceID, owner)
-		if e := tx.Get(ctx, r); e != nil {
-			return e
-		}
-		v := r.Data().(*calendarConnection)
+	return f.updateConnection(ctx, typ.SpaceID, owner, func(v *calendarConnection) error {
 		if v.Generation != c.Generation || !v.Disconnecting || v.Pending > 0 {
 			return ErrCalendarPending
 		}
 		*v = calendarConnection{Generation: capability()}
-		return tx.Set(ctx, r)
+		return nil
 	})
 }
 func validCalendarEmail(value string) bool {
@@ -518,16 +508,14 @@ func (f *Facade) RetryOwnerCalendarBookings(ctx context.Context, owner, handle s
 	}
 	count := 0
 	for _, b := range bookings {
-		if b.State != "pending-calendar" {
+		if b.State != models4bookius.BookingStatePendingCalendar {
 			continue
 		}
 		if count >= 10 {
 			break
 		}
 		count++
-		if _, e = f.reconcileCalendarBooking(ctx, b, c); e != nil {
-			return e
-		}
+		f.reconcileCalendarBooking(ctx, b, c)
 	}
 	return nil
 }

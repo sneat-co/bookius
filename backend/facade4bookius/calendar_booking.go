@@ -54,10 +54,8 @@ func conflictsCalendar(slot models4bookius.BookingSlot, busy []googlecalendar.In
 
 // CreateBooking is shared by anonymous public pages and generic callers, so a
 // connected personal page cannot bypass calendar checks via bookings_create.
+// The request must have been validated by the caller.
 func (f *Facade) createBooking(ctx context.Context, req CreateBookingRequest) (Booking, error) {
-	if e := req.validate(); e != nil {
-		return Booking{}, e
-	}
 	typ, e := f.GetBookingType(ctx, req.SpaceID, req.BookingTypeID)
 	if e != nil {
 		return Booking{}, e
@@ -70,7 +68,7 @@ func (f *Facade) createBooking(ctx context.Context, req CreateBookingRequest) (B
 		return Booking{}, e
 	}
 	// Confirmed/cancelled capabilities remain recoverable after disconnect.
-	if len(req.RequestID) >= 32 && len(req.RequestID) <= 200 {
+	if isPrivateRequestID(req.RequestID) {
 		req.fingerprint = bookingFingerprint(req)
 		if existing, e := f.GetBooking(ctx, req.SpaceID, calendarBookingID(req)); e == nil {
 			if existing.RequestFingerprint != req.fingerprint {
@@ -79,7 +77,7 @@ func (f *Facade) createBooking(ctx context.Context, req CreateBookingRequest) (B
 			if existing.State != models4bookius.BookingStatePendingCalendar || c.Subject == "" {
 				return existing, nil
 			}
-			return f.reconcileCalendarBooking(ctx, existing, c)
+			return f.reconcileCalendarBooking(ctx, existing, c), nil
 		} else if !errors.Is(e, ErrBookingNotFound) {
 			return Booking{}, e
 		}
@@ -87,7 +85,7 @@ func (f *Facade) createBooking(ctx context.Context, req CreateBookingRequest) (B
 	if c.Subject == "" {
 		return f.reserveBooking(ctx, req)
 	}
-	if len(req.RequestID) < 32 || len(req.RequestID) > 200 {
+	if !isPrivateRequestID(req.RequestID) {
 		return Booking{}, validation.NewErrBadRequestFieldValue("requestID", "use a private random retry identifier")
 	}
 	if !validCalendarEmail(req.VisitorEmail) {
@@ -107,7 +105,7 @@ func (f *Facade) createBooking(ctx context.Context, req CreateBookingRequest) (B
 	if e != nil {
 		return Booking{}, e
 	}
-	return f.reconcileCalendarBooking(ctx, booking, c)
+	return f.reconcileCalendarBooking(ctx, booking, c), nil
 }
 func bookingEvent(b Booking, host string) googlecalendar.Event {
 	e := googlecalendar.Event{ID: b.CalendarEventID, Summary: b.Subject, Description: fmt.Sprintf("Meeting with %s\nDuration: %d minutes\nTimezone: %s\n\n%s", b.VisitorName, int(b.RequestedSlot.End.Sub(b.RequestedSlot.Start)/time.Minute), b.RequestedSlot.Timezone, b.Message), Start: googlecalendar.EventTime{DateTime: b.RequestedSlot.Start, TimeZone: b.RequestedSlot.Timezone}, End: googlecalendar.EventTime{DateTime: b.RequestedSlot.End, TimeZone: b.RequestedSlot.Timezone}, Attendees: []googlecalendar.Attendee{{Email: host}, {Email: b.VisitorEmail}}}
@@ -139,61 +137,72 @@ func eventMatches(got, want googlecalendar.Event) bool {
 	}
 	return true
 }
-func (f *Facade) reconcileCalendarBooking(ctx context.Context, b Booking, c *calendarConnection) (Booking, error) {
-	if b.State != models4bookius.BookingStatePendingCalendar {
-		return b, nil
-	}
-	if c.Generation != b.CalendarGeneration || c.WriteCalendar != b.CalendarID {
-		return b, nil
-	}
-	lease := capability()
-	e := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		r := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
-		if e := tx.Get(ctx, r.Record); e != nil {
+
+// updateBooking changes a stored booking in a transaction of its own, unless
+// change reports that there is nothing to save.
+func (f *Facade) updateBooking(ctx context.Context, spaceID, id string, change func(*models4bookius.BookingDbo) (save bool, err error)) error {
+	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		entry := dal4bookius.NewBookingEntry(spaceID, id)
+		if e := tx.Get(ctx, entry.Record); e != nil {
 			return e
 		}
-		if r.Data.State != models4bookius.BookingStatePendingCalendar || r.Data.CalendarLeaseUntil.After(f.now()) {
-			return ErrCalendarPending
+		if save, e := change(entry.Data); e != nil || !save {
+			return e
 		}
-		r.Data.CalendarLease = lease
-		r.Data.CalendarLeaseUntil = f.now().Add(90 * time.Second)
-		b = Booking{ID: b.ID, BookingDbo: *r.Data}
-		return tx.Set(ctx, r.Record)
+		return tx.Set(ctx, entry.Record)
+	})
+}
+
+// reconcileCalendarBooking brings a pending booking in line with its Google
+// event. Whatever fails, the booking stays pending and is reconciled again by
+// the next retry, so the result is the booking as far as it got, not an error.
+func (f *Facade) reconcileCalendarBooking(ctx context.Context, b Booking, c *calendarConnection) Booking {
+	if b.State != models4bookius.BookingStatePendingCalendar {
+		return b
+	}
+	if c.Generation != b.CalendarGeneration || c.WriteCalendar != b.CalendarID {
+		return b
+	}
+	lease := capability()
+	e := f.updateBooking(ctx, b.SpaceID, b.ID, func(dbo *models4bookius.BookingDbo) (bool, error) {
+		if dbo.State != models4bookius.BookingStatePendingCalendar || dbo.CalendarLeaseUntil.After(f.now()) {
+			return false, ErrCalendarPending
+		}
+		dbo.CalendarLease = lease
+		dbo.CalendarLeaseUntil = f.now().Add(90 * time.Second)
+		b = Booking{ID: b.ID, BookingDbo: *dbo}
+		return true, nil
 	})
 	if e != nil {
-		return b, nil
+		return b
 	}
 	defer f.releaseCalendarLease(ctx, b, lease)
 	access, e := f.accessToken(ctx, b.SpaceID, b.CalendarOwner, c)
 	if e != nil {
-		return b, nil
+		return b
 	}
 	want := bookingEvent(b, c.Email)
 	event, e := f.googleCalendar.Provider.Get(ctx, access, b.CalendarID, b.CalendarEventID)
 	if errors.Is(e, googlecalendar.ErrNotFound) {
 		busy, be := f.googleCalendar.Provider.Busy(ctx, access, c.ConflictCalendars, b.RequestedSlot.Start, b.RequestedSlot.End)
 		if be != nil {
-			return b, nil
+			return b
 		}
 		if conflictsCalendar(b.RequestedSlot, busy) {
 			if b.CalendarAttempted {
-				return b, nil
+				return b
 			}
 			return f.finishCalendarBooking(ctx, b, false)
 		}
-		e = f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-			r := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
-			if e := tx.Get(ctx, r.Record); e != nil {
-				return e
+		e = f.updateBooking(ctx, b.SpaceID, b.ID, func(dbo *models4bookius.BookingDbo) (bool, error) {
+			if dbo.CalendarLease != lease {
+				return false, ErrCalendarPending
 			}
-			if r.Data.CalendarLease != lease {
-				return ErrCalendarPending
-			}
-			r.Data.CalendarAttempted = true
-			return tx.Set(ctx, r.Record)
+			dbo.CalendarAttempted = true
+			return true, nil
 		})
 		if e != nil {
-			return b, nil
+			return b
 		}
 		event, e = f.googleCalendar.Provider.Insert(ctx, access, b.CalendarID, want)
 		if errors.Is(e, googlecalendar.ErrRejected) && !b.CalendarAttempted {
@@ -206,11 +215,11 @@ func (f *Facade) reconcileCalendarBooking(ctx context.Context, b Booking, c *cal
 		}
 	}
 	if e != nil || !eventMatches(event, want) {
-		return b, nil
+		return b
 	}
 	return f.finishCalendarBooking(ctx, b, true)
 }
-func (f *Facade) finishCalendarBooking(ctx context.Context, b Booking, confirmed bool) (Booking, error) {
+func (f *Facade) finishCalendarBooking(ctx context.Context, b Booking, confirmed bool) Booking {
 	result := b
 	e := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		entry := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
@@ -263,22 +272,18 @@ func (f *Facade) finishCalendarBooking(ctx context.Context, b Booking, confirmed
 		return nil
 	})
 	if e != nil {
-		return b, nil
+		return b
 	}
-	return result, nil
+	return result
 }
 
 func (f *Facade) releaseCalendarLease(ctx context.Context, b Booking, lease string) {
-	_ = f.db.RunReadwriteTransaction(context.WithoutCancel(ctx), func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		r := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
-		if e := tx.Get(ctx, r.Record); e != nil {
-			return e
+	_ = f.updateBooking(context.WithoutCancel(ctx), b.SpaceID, b.ID, func(dbo *models4bookius.BookingDbo) (bool, error) {
+		if dbo.CalendarLease != lease {
+			return false, nil
 		}
-		if r.Data.CalendarLease != lease {
-			return nil
-		}
-		r.Data.CalendarLease = ""
-		r.Data.CalendarLeaseUntil = time.Time{}
-		return tx.Set(ctx, r.Record)
+		dbo.CalendarLease = ""
+		dbo.CalendarLeaseUntil = time.Time{}
+		return true, nil
 	})
 }
