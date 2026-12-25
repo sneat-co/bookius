@@ -2,6 +2,7 @@ package botapp
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -53,5 +54,16 @@ func TestVendorPaymentService_RejectsIncompleteInvoice(t *testing.T) {
 	_, err := NewVendorPaymentService().LoadInvoice(context.Background(), "outing:123")
 	if err == nil {
 		t.Fatal("LoadInvoice() error = nil, want incomplete contract invoice to be rejected")
+	}
+}
+
+func TestVendorPaymentService_RejectsMalformedCommitments(t *testing.T) {
+	vendorpay.SetService(fakePaymentService{invoice: vendorpay.Invoice{AmountCents: 1250, Currency: "EUR", Description: "Lunch"}})
+	service, ctx := NewVendorPaymentService(), context.Background()
+	if _, err := service.LoadInvoice(ctx, ""); !errors.Is(err, vendorpay.ErrMalformedRef) {
+		t.Fatalf("LoadInvoice: %v", err)
+	}
+	if settlement, err := service.SettlePayment(ctx, "", "charge-1", time.Now()); !errors.Is(err, vendorpay.ErrMalformedRef) || settlement.AlreadyPaid {
+		t.Fatalf("SettlePayment: %+v, %v", settlement, err)
 	}
 }
