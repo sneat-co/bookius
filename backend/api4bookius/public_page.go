@@ -1,7 +1,6 @@
 package api4bookius
 
 import (
-	"encoding/json"
 	"errors"
 	"github.com/sneat-co/bookius/backend/facade4bookius"
 	"github.com/strongo/validation"
@@ -27,8 +26,7 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		Subject       string   `json:"subject"`
 		Message       string   `json:"message"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
-		writeError(w, 400, "invalid booking page request")
+	if !readBody(w, r, 32<<10, &body, "invalid booking page request") {
 		return
 	}
 	body.Handle = strings.ToLower(strings.TrimSpace(body.Handle))
@@ -101,9 +99,6 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		var bookings []facade4bookius.Booking
 		bookings, err = f.OwnerBookings(r.Context(), owner, body.Handle)
 		if err == nil {
-			if bookings == nil {
-				bookings = []facade4bookius.Booking{}
-			}
 			views := make([]map[string]any, 0, len(bookings))
 			for _, b := range bookings {
 				views = append(views, map[string]any{"ID": b.ID, "state": b.State, "confirmationEmail": f.ConfirmationEmailStatus(b), "emailRetryNeedsAcknowledgement": f.ConfirmationRetryNeedsAcknowledgement(b), "visitorName": b.VisitorName, "visitorEmail": b.VisitorEmail, "subject": b.Subject, "message": b.Message, "requestedSlot": b.RequestedSlot})
@@ -117,14 +112,9 @@ func (h Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid slot")
 			return
 		}
-		var verified *facade4bookius.VerifiedContact
-		if resolver, ok := h.identity.(VerifiedEmailIdentity); ok && bearerToken(r) != "" {
-			uid, email, confirmed, valid := resolver.VerifiedEmail(r.Context(), bearerToken(r))
-			if !valid {
-				writeError(w, 401, "sign in again to book")
-				return
-			}
-			verified = &facade4bookius.VerifiedContact{UID: uid, Email: email, Verified: confirmed}
+		verified, ok := h.verifiedContact(w, r)
+		if !ok {
+			return
 		}
 		booking, createErr := f.CreatePublicBooking(r.Context(), body.Handle, facade4bookius.CreateBookingRequest{VerifiedContact: verified, RequestID: body.RequestID, RequestedSlot: slot, VisitorName: body.VisitorName, VisitorEmail: body.VisitorEmail, Subject: body.Subject, Message: body.Message})
 		err = createErr

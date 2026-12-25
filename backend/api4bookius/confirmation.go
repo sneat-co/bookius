@@ -1,10 +1,7 @@
 // Copyright (c) Sneat Co.
 package api4bookius
 
-import (
-	"encoding/json"
-	"net/http"
-)
+import "net/http"
 
 const BookingFinalisePath = "/v0/bookius/booking_finalise"
 const UpcomingBookingsPath = "/v0/bookius/upcoming_bookings"
@@ -19,8 +16,7 @@ func (h Handler) confirmation(w http.ResponseWriter, r *http.Request) {
 		Reference          string `json:"reference"`
 		AllowDuplicateRisk bool   `json:"allowDuplicateRisk"`
 	}
-	if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); e != nil {
-		writeError(w, 400, "invalid confirmation request")
+	if !readBody(w, r, 4096, &body, "invalid confirmation request") {
 		return
 	}
 	f, e := h.getFacade(r.Context())
@@ -99,8 +95,7 @@ func (h Handler) googleCalendarComplete(w http.ResponseWriter, r *http.Request) 
 		Code    string `json:"code"`
 		Binding string `json:"binding"`
 	}
-	if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); e != nil {
-		writeError(w, 400, "invalid connection request")
+	if !readBody(w, r, 16<<10, &body, "invalid connection request") {
 		return
 	}
 	f, e := h.getFacade(r.Context())

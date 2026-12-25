@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -112,7 +114,7 @@ func (f *Facade) ReserveCompetitionEntry(ctx context.Context, req bookiusdto.Com
 			if requestIndex.Data.Fingerprint != requestFingerprint {
 				return fmt.Errorf("%w: requestID reused with different payload", ErrCompetitionEntryConflict)
 			}
-			existing, err := f.getCompetitionEntryTx(ctx, tx, bookiusdto.CompetitionEntryReservationID(requestIndex.Data.ReservationID))
+			existing, err := getCompetitionEntry(ctx, tx, bookiusdto.CompetitionEntryReservationID(requestIndex.Data.ReservationID))
 			if err != nil {
 				return err
 			}
@@ -203,7 +205,7 @@ func (f *Facade) holdCompetitionEntry(ctx context.Context, commandID string, id 
 	now := f.now()
 	var result bookiusdto.CompetitionEntryReservation
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
+		entry, err := getCompetitionEntry(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -247,7 +249,7 @@ func (f *Facade) holdCompetitionEntry(ctx context.Context, commandID string, id 
 func (f *Facade) BeginCompetitionEntryCheckout(ctx context.Context, id bookiusdto.CompetitionEntryReservationID) (bookiusdto.CheckoutProjection, error) {
 	var dbo *models4bookius.CompetitionEntryReservationDbo
 	if err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
+		entry, err := getCompetitionEntry(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -320,11 +322,11 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 	}
 	now := f.now()
 	var result bookiusdto.CompetitionEntryReservation
-	var refundRef string
+	needsRefund := false
 	fingerprint := competitionEntrySettlementFingerprint(note)
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		refundRef = ""
-		entry, err := f.getCompetitionEntryTx(ctx, tx, note.ReservationID)
+		needsRefund = false
+		entry, err := getCompetitionEntry(ctx, tx, note.ReservationID)
 		if err != nil {
 			return err
 		}
@@ -333,15 +335,31 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 				return fmt.Errorf("%w: settlement ID payload changed", ErrCompetitionEntryConflict)
 			}
 			result = entry.Data.Reservation
-			if !receipt.Completed {
-				refundRef = entry.Data.RefundReference
+			if receipt.Completed {
+				return nil
 			}
-			return nil
+			needsRefund = true
+			if receipt.RefundReference == note.RefundReference {
+				return nil
+			}
+			// A receipt from before it kept the reference: the notification,
+			// proven the same by its fingerprint, brings it back.
+			receipt.RefundReference = note.RefundReference
+			if entry.Data.RefundReference == note.RefundReference && entry.Data.Reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryDelivered {
+				receipt.Completed, needsRefund = true, false
+			}
+			entry.Data.SettlementReceipts[string(note.SettlementID)] = receipt
+			return tx.Set(ctx, entry.Record)
 		}
 		receipt := models4bookius.CompetitionEntrySettlementReceiptDbo{Fingerprint: fingerprint, Completed: true}
 		entry.Data.UpdatedAt = now
 		if note.Status == bookiusdto.SettlementFailed {
-			entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentFailed
+			// A failed attempt says nothing about a payment that already
+			// succeeded: overwriting its state would leave a paid entry that a
+			// later cancellation no longer refunds.
+			if !isPaymentResolved(entry.Data.Reservation.PaymentState) {
+				entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentFailed
+			}
 			entry.Data.Reservation.BookingRevision++
 			entry.Data.SettlementReceipts[string(note.SettlementID)] = receipt
 			result = entry.Data.Reservation
@@ -355,20 +373,41 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 			result = entry.Data.Reservation
 			return tx.Set(ctx, entry.Record)
 		}
-		if entry.Data.ChargeReference != note.SettlementReference || entry.Data.Reservation.AmountMinor != note.AmountMinor || entry.Data.Reservation.Currency != note.Currency || entry.Data.Reservation.State != bookiusdto.ReservationCheckout || entry.Data.Reservation.ExpiresAt == nil || !entry.Data.Reservation.ExpiresAt.After(now) {
-			entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefundPending
-			entry.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryPending
-			entry.Data.Reservation.BookingRevision++
-			entry.Data.RefundReference, refundRef = note.RefundReference, note.RefundReference
-			receipt.Completed = false
+		if isKnownPayment(entry.Data, note) {
+			// SettlementID identifies the delivery, not the payment. A payment
+			// that confirmed this entry, or whose refund is already tracked, is
+			// reported again under another ID: it is not one more to refund.
 			entry.Data.SettlementReceipts[string(note.SettlementID)] = receipt
 			result = entry.Data.Reservation
 			return tx.Set(ctx, entry.Record)
 		}
+		if entry.Data.ChargeReference != note.SettlementReference || entry.Data.Reservation.AmountMinor != note.AmountMinor || entry.Data.Reservation.Currency != note.Currency || entry.Data.Reservation.State != bookiusdto.ReservationCheckout || entry.Data.Reservation.ExpiresAt == nil || !entry.Data.Reservation.ExpiresAt.After(now) {
+			// An extra payment is refunded from its receipt. The entry's own
+			// payment, if any, stands and remains refundable by a cancellation.
+			if !tracksOwnPayment(entry.Data) {
+				entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefundPending
+				entry.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryPending
+			}
+			entry.Data.Reservation.BookingRevision++
+			needsRefund = true
+			receipt.Completed, receipt.RefundReference = false, note.RefundReference
+			entry.Data.SettlementReceipts[string(note.SettlementID)] = receipt
+			result = entry.Data.Reservation
+			return tx.Set(ctx, entry.Record)
+		}
+		// From here the refund state is that of this payment. Refunds of earlier
+		// extra ones continue from their receipts.
+		for _, refund := range outstandingRefunds(entry.Data) {
+			earlier := entry.Data.SettlementReceipts[refund.settlementID]
+			earlier.RefundReference = refund.reference
+			entry.Data.SettlementReceipts[refund.settlementID] = earlier
+		}
+		forgetUnknownRefunds(ctx, entry.Data)
 		entry.Data.Reservation.State, entry.Data.Reservation.PaymentState = bookiusdto.ReservationConfirmed, bookiusdto.CompetitionEntryPaymentPaid
 		entry.Data.Reservation.ConfirmationEvidence = bookiusdto.CompetitionEntryConfirmationEvidence{Kind: bookiusdto.CompetitionEntryConfirmationEvidenceSettled, SettlementReference: note.SettlementReference}
 		entry.Data.Reservation.ConfirmationDelivery = bookiusdto.CompetitionEntryDeliveryPending
 		entry.Data.Reservation.BookingRevision++
+		entry.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryNone
 		entry.Data.RefundReference = note.RefundReference
 		entry.Data.SettlementReceipts[string(note.SettlementID)] = receipt
 		if err := deleteHeld(tx, ctx, entry.Data); err != nil {
@@ -380,11 +419,13 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 	if err != nil {
 		return result, err
 	}
-	if refundRef != "" {
-		if err := f.deliverCompetitionEntryRefund(ctx, note.ReservationID, "settlement:"+string(note.SettlementID), string(note.SettlementID)); err != nil {
+	if needsRefund {
+		if err := f.deliverCompetitionEntryRefund(ctx, note.ReservationID, settlementRefundAttemptID(string(note.SettlementID))); err != nil {
 			return result, err
 		}
-		result, _ = f.GetCompetitionEntryReservation(ctx, note.ReservationID)
+		if result, err = f.GetCompetitionEntryReservation(ctx, note.ReservationID); err != nil {
+			return result, err
+		}
 	}
 	if result.State == bookiusdto.ReservationConfirmed {
 		if err := f.deliverCompetitionEntryConfirmation(ctx, note.ReservationID); err != nil {
@@ -392,6 +433,25 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 		}
 	}
 	return result, nil
+}
+
+// isPaymentResolved reports whether the entry needed no payment or its payment
+// has succeeded, whatever happened to it since.
+func isPaymentResolved(state bookiusdto.CompetitionEntryPaymentState) bool {
+	switch state {
+	case bookiusdto.CompetitionEntryPaymentFree, bookiusdto.CompetitionEntryPaymentPaid, bookiusdto.CompetitionEntryPaymentRefundPending, bookiusdto.CompetitionEntryPaymentRefunded:
+		return true
+	}
+	return false
+}
+
+// isKnownPayment reports whether note is about the very payment that confirmed
+// the reservation, or an extra one whose refund is already tracked.
+func isKnownPayment(dbo *models4bookius.CompetitionEntryReservationDbo, note bookiusdto.SettlementNotification) bool {
+	reservation := &dbo.Reservation
+	return dbo.RefundReference == note.RefundReference || hasExtraPayment(dbo, note.RefundReference) ||
+		reservation.ConfirmationEvidence.SettlementReference == note.SettlementReference &&
+			reservation.AmountMinor == note.AmountMinor && reservation.Currency == note.Currency
 }
 
 // applyCompetitionEntryRefundTx applies a verified provider refund to the
@@ -407,13 +467,12 @@ func (f *Facade) RecordCompetitionEntrySettlement(ctx context.Context, note book
 //
 // The host reports the charge's CUMULATIVE refunded amount in AmountMinor when
 // the provider gives one, so several partials that add up to the fee count as
-// full. Known limits: a dashboard refund of an EXTRA charge on the same
-// reservation, processed before that charge's "paid" event, cannot be told
-// apart from a refund of the entry's own charge (the note does not identify
-// the refunded payment); and once Bookius has delivered any refund for a
-// confirmed entry (for example of a stale checkout), a later full refund of
-// the entry's own payment is recorded but does not release it (it fails
-// toward keeping the place).
+// full. Known limits, as the note does not identify the refunded payment: a
+// dashboard refund of an EXTRA charge on the same reservation, processed before
+// that charge's "paid" event, cannot be told apart from a refund of the entry's
+// own charge; and once an extra payment is known, a full refund is taken for
+// that of the extra one and only logged. Recording it against the entry would
+// stop a later cancellation from refunding the entry's own payment.
 //
 // release=false (CompetitionEntryOptions.ReleaseOnFullRefund off) records the
 // refund and keeps the entry, logged, until Competios can remove its Entry.
@@ -421,6 +480,10 @@ func applyCompetitionEntryRefundTx(ctx context.Context, tx dal.ReadwriteTransact
 	reservation := &dbo.Reservation
 	if note.Currency != reservation.Currency || note.AmountMinor < reservation.AmountMinor {
 		logus.Warningf(ctx, "%s: %s", msgCompetitionEntryPartialRefundKept, competitionEntryRefundFacts(note, reservation))
+		return nil
+	}
+	if hasExtraPayment(dbo, "") {
+		logus.Warningf(ctx, "%s: %s", msgCompetitionEntryAmbiguousRefundKept, competitionEntryRefundFacts(note, reservation))
 		return nil
 	}
 	release := reservation.State == bookiusdto.ReservationConfirmed &&
@@ -446,9 +509,11 @@ func applyCompetitionEntryRefundTx(ctx context.Context, tx dal.ReadwriteTransact
 
 // Stable log messages, so operators can search and alert on them.
 const (
-	msgCompetitionEntryPartialRefundKept = "bookius competition entry: partial refund is goodwill, entry kept"
-	msgCompetitionEntryReleasedOnRefund  = "bookius competition entry: full refund, entry released"
-	msgCompetitionEntryReleaseOff        = "bookius competition entry: full refund, entry NOT released (release off until Competios can remove the Entry)"
+	msgCompetitionEntryPartialRefundKept   = "bookius competition entry: partial refund is goodwill, entry kept"
+	msgCompetitionEntryAmbiguousRefundKept = "bookius competition entry: full refund with extra payments, entry kept"
+	msgCompetitionEntryRefundUnknown       = "bookius competition entry: refund reference of an extra payment is unknown, its notification has to be delivered again"
+	msgCompetitionEntryReleasedOnRefund    = "bookius competition entry: full refund, entry released"
+	msgCompetitionEntryReleaseOff          = "bookius competition entry: full refund, entry NOT released (release off until Competios can remove the Entry)"
 )
 
 // competitionEntryRefundFacts are the facts an operator needs, quoted so event
@@ -459,11 +524,8 @@ func competitionEntryRefundFacts(note bookiusdto.SettlementNotification, reserva
 }
 
 func (f *Facade) GetCompetitionEntryReservation(ctx context.Context, id bookiusdto.CompetitionEntryReservationID) (bookiusdto.CompetitionEntryReservation, error) {
-	entry := dal4bookius.NewCompetitionEntryReservationEntry(string(id))
-	if err := f.db.Get(ctx, entry.Record); err != nil {
-		if record.IsNotFound(err) {
-			return bookiusdto.CompetitionEntryReservation{}, ErrCompetitionEntryNotFound
-		}
+	entry, err := getCompetitionEntry(ctx, f.db, id)
+	if err != nil {
 		return bookiusdto.CompetitionEntryReservation{}, err
 	}
 	return entry.Data.Reservation, nil
@@ -471,40 +533,192 @@ func (f *Facade) GetCompetitionEntryReservation(ctx context.Context, id bookiusd
 
 // RetryCompetitionEntryActions drains durable external actions after a prior
 // crash or delivery failure. It is safe for an operator/scheduler to replay.
+// Every action is attempted; the failures are returned together.
 func (f *Facade) RetryCompetitionEntryActions(ctx context.Context, id bookiusdto.CompetitionEntryReservationID) error {
-	entry := dal4bookius.NewCompetitionEntryReservationEntry(string(id))
-	if err := f.db.Get(ctx, entry.Record); err != nil {
+	entry, err := getCompetitionEntry(ctx, f.db, id)
+	if err != nil {
 		return err
 	}
-	if entry.Data.Reservation.ConfirmationDelivery == bookiusdto.CompetitionEntryDeliveryPending || entry.Data.Reservation.ConfirmationDelivery == bookiusdto.CompetitionEntryDeliveryFailed {
-		if err := f.deliverCompetitionEntryConfirmation(ctx, id); err != nil {
-			return err
+	var errs []error
+	if isDeliveryOutstanding(entry.Data.Reservation.ConfirmationDelivery) {
+		errs = append(errs, f.deliverCompetitionEntryConfirmation(ctx, id))
+	}
+	for _, refund := range outstandingRefunds(entry.Data) {
+		errs = append(errs, f.deliverCompetitionEntryRefund(ctx, id, refund.attemptID))
+	}
+	return errors.Join(errs...)
+}
+
+// competitionEntryRefund is a refund that still has to be delivered.
+type competitionEntryRefund struct {
+	// attemptID is the idempotency key at the provider: every retry of the same
+	// refund repeats it.
+	attemptID string
+	// reference identifies the payment to refund. It is empty when unknown.
+	reference string
+	// settlementID is the receipt of the extra payment to refund, empty for the
+	// entry's own payment.
+	settlementID string
+}
+
+func settlementRefundAttemptID(settlementID string) string { return "settlement:" + settlementID }
+
+// outstandingRefunds lists the refunds of extra payments, in a stable order, and
+// of the entry's own payment.
+func outstandingRefunds(dbo *models4bookius.CompetitionEntryReservationDbo) (refunds []competitionEntryRefund) {
+	reservation := &dbo.Reservation
+	due := isDeliveryOutstanding(reservation.RefundDelivery) && reservation.PaymentState != bookiusdto.CompetitionEntryPaymentPaid
+	// The only receipt without its own reference uses the reservation's. Of
+	// several it is unknown whose that is, and a wrong guess would leave one
+	// payment without its refund for good.
+	fallback := ""
+	if countMissingRefundReferences(dbo) == 1 && !hasExtraPayment(dbo, dbo.RefundReference) {
+		fallback = dbo.RefundReference
+	}
+	for _, id := range slices.Sorted(maps.Keys(dbo.SettlementReceipts)) {
+		receipt := dbo.SettlementReceipts[id]
+		if receipt.Completed || receipt.RefundReference == "" && !due {
+			continue
+		}
+		reference := receipt.RefundReference
+		if reference == "" {
+			reference = fallback
+		}
+		refunds = append(refunds, competitionEntryRefund{attemptID: settlementRefundAttemptID(id), reference: reference, settlementID: id})
+	}
+	if due && tracksOwnPayment(dbo) {
+		attemptID := "refund:" + string(reservation.ID)
+		if dbo.CancellationAudit != nil {
+			attemptID = "cancel:" + dbo.CancellationAudit.CommandID
+		}
+		refunds = append(refunds, competitionEntryRefund{attemptID: attemptID, reference: dbo.RefundReference})
+	}
+	return refunds
+}
+
+func findOutstandingRefund(dbo *models4bookius.CompetitionEntryReservationDbo, attemptID string) (refund competitionEntryRefund, ok bool) {
+	refunds := outstandingRefunds(dbo)
+	i := slices.IndexFunc(refunds, func(r competitionEntryRefund) bool { return r.attemptID == attemptID })
+	if i < 0 {
+		return refund, false
+	}
+	return refunds[i], true
+}
+
+// hasExtraPayment reports whether a receipt tracks the refund of the given extra
+// payment, or of any if reference is empty.
+func hasExtraPayment(dbo *models4bookius.CompetitionEntryReservationDbo, reference string) bool {
+	for _, receipt := range dbo.SettlementReceipts {
+		if receipt.RefundReference != "" && (reference == "" || receipt.RefundReference == reference) {
+			return true
 		}
 	}
-	if entry.Data.Reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryPending || entry.Data.Reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryFailed {
-		settlementID, attemptID := "", "refund:"+string(id)
-		for id, receipt := range entry.Data.SettlementReceipts {
-			if !receipt.Completed {
-				settlementID, attemptID = id, "settlement:"+id
-				break
-			}
-		}
-		if entry.Data.CancellationAudit != nil && settlementID == "" {
-			attemptID = "cancel:" + entry.Data.CancellationAudit.CommandID
-		}
-		if err := f.deliverCompetitionEntryRefund(ctx, id, attemptID, settlementID); err != nil {
-			return err
+	return false
+}
+
+// tracksOwnPayment reports whether the payment and refund state of the
+// reservation are those of the entry's own payment, or of a free entry. Else
+// they follow the refunds of extra payments: the entry was never paid for, or
+// an extra payment overwrote them before receipts had their own reference.
+func tracksOwnPayment(dbo *models4bookius.CompetitionEntryReservationDbo) bool {
+	reservation := &dbo.Reservation
+	if dbo.RefundReference == "" {
+		return reservation.ConfirmationEvidence.Kind != ""
+	}
+	if hasExtraPayment(dbo, dbo.RefundReference) {
+		return false
+	}
+	return countMissingRefundReferences(dbo) == 0 || reservation.PaymentState == bookiusdto.CompetitionEntryPaymentPaid ||
+		reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryDelivered
+}
+
+// countMissingRefundReferences counts the extra payments that await their refund
+// under a receipt that has no reference of its own.
+func countMissingRefundReferences(dbo *models4bookius.CompetitionEntryReservationDbo) (count int) {
+	for _, receipt := range dbo.SettlementReceipts {
+		if !receipt.Completed && receipt.RefundReference == "" {
+			count++
 		}
 	}
-	return nil
+	return count
+}
+
+// forgetUnknownRefunds removes receipts whose refund reference is unknown before
+// the reservation's stands for the entry's own payment. Delivered again, their
+// notifications are processed anew, with the reference and the same attempt ID.
+func forgetUnknownRefunds(ctx context.Context, dbo *models4bookius.CompetitionEntryReservationDbo) {
+	maps.DeleteFunc(dbo.SettlementReceipts, func(id string, receipt models4bookius.CompetitionEntrySettlementReceiptDbo) bool {
+		lost := !receipt.Completed && receipt.RefundReference == ""
+		if lost {
+			logus.Errorf(ctx, "%s: reservationID=%q settlementID=%q reservationRefundReference=%q", msgCompetitionEntryRefundUnknown, dbo.Reservation.ID, id, dbo.RefundReference)
+		}
+		return lost
+	})
 }
 
 func (f *Facade) ExpireCompetitionEntryReservation(ctx context.Context, req bookiusdto.ExpireCompetitionEntryReservationRequest) (bookiusdto.CompetitionEntryReservation, error) {
 	if err := bookiusdto.ValidateExpireCompetitionEntryReservationRequest(req); err != nil {
 		return bookiusdto.CompetitionEntryReservation{}, err
 	}
-	return f.closeCompetitionEntry(ctx, req.CommandID, req.ReservationID, false, "")
+	now := f.now()
+	var result bookiusdto.CompetitionEntryReservation
+	needsRefund := false
+	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		needsRefund = false
+		entry, err := getCompetitionEntry(ctx, tx, req.ReservationID)
+		if err != nil {
+			return err
+		}
+		reservation := &entry.Data.Reservation
+		if entry.Data.CommandIDs[req.CommandID] {
+			result = *reservation
+			return nil
+		}
+		if reservation.State != bookiusdto.ReservationHeld && reservation.State != bookiusdto.ReservationCheckout {
+			return ErrCompetitionEntryConflict
+		}
+		if reservation.ExpiresAt == nil || reservation.ExpiresAt.After(now) {
+			return ErrCompetitionEntryConflict
+		}
+		entry.Data.CommandIDs[req.CommandID] = true
+		reservation.State = bookiusdto.ReservationExpired
+		reservation.BookingRevision++
+		entry.Data.UpdatedAt = now
+		needsRefund = requestCompetitionEntryRefund(ctx, entry.Data)
+		if err := deleteHeld(tx, ctx, entry.Data); err != nil {
+			return err
+		}
+		result = *reservation
+		return tx.Set(ctx, entry.Record)
+	})
+	if err != nil || !needsRefund {
+		return result, err
+	}
+	return f.refundCompetitionEntry(ctx, result, "refund:"+string(req.ReservationID))
 }
+
+// requestCompetitionEntryRefund queues a refund of the entry's own payment and
+// reports whether there is one to refund.
+func requestCompetitionEntryRefund(ctx context.Context, dbo *models4bookius.CompetitionEntryReservationDbo) bool {
+	reservation := &dbo.Reservation
+	if reservation.PaymentState != bookiusdto.CompetitionEntryPaymentPaid {
+		return false
+	}
+	forgetUnknownRefunds(ctx, dbo)
+	reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefundPending
+	reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryPending
+	return true
+}
+
+// refundCompetitionEntry delivers the queued refund of an already committed
+// reservation. A failed delivery stays recorded for RetryCompetitionEntryActions.
+func (f *Facade) refundCompetitionEntry(ctx context.Context, committed bookiusdto.CompetitionEntryReservation, attemptID string) (bookiusdto.CompetitionEntryReservation, error) {
+	if err := f.deliverCompetitionEntryRefund(ctx, committed.ID, attemptID); err != nil {
+		return committed, err
+	}
+	return f.GetCompetitionEntryReservation(ctx, committed.ID)
+}
+
 func (f *Facade) CancelCompetitionEntryReservation(ctx context.Context, req bookiusdto.CancelCompetitionEntryReservationRequest) (bookiusdto.CompetitionEntryReservation, error) {
 	if err := bookiusdto.ValidateCancelCompetitionEntryReservationRequest(req); err != nil {
 		return bookiusdto.CompetitionEntryReservation{}, err
@@ -512,16 +726,13 @@ func (f *Facade) CancelCompetitionEntryReservation(ctx context.Context, req book
 	if f.competitionEntry.CancellationValidator == nil {
 		return bookiusdto.CompetitionEntryReservation{}, ErrCompetitionEntryUnavailable
 	}
-	currentEntry := dal4bookius.NewCompetitionEntryReservationEntry(string(req.ReservationID))
-	if err := f.db.Get(ctx, currentEntry.Record); err != nil {
+	currentEntry, err := getCompetitionEntry(ctx, f.db, req.ReservationID)
+	if err != nil {
 		return bookiusdto.CompetitionEntryReservation{}, err
 	}
 	if currentEntry.Data.CommandIDs[req.CommandID] {
-		if currentEntry.Data.Reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryPending || currentEntry.Data.Reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryFailed {
-			if err := f.deliverCompetitionEntryRefund(ctx, req.ReservationID, "cancel:"+req.CommandID, ""); err != nil {
-				return currentEntry.Data.Reservation, err
-			}
-			return f.GetCompetitionEntryReservation(ctx, req.ReservationID)
+		if isDeliveryOutstanding(currentEntry.Data.Reservation.RefundDelivery) {
+			return f.refundCompetitionEntry(ctx, currentEntry.Data.Reservation, "cancel:"+req.CommandID)
 		}
 		return currentEntry.Data.Reservation, nil
 	}
@@ -540,7 +751,7 @@ func (f *Facade) cancelCompetitionEntry(ctx context.Context, req bookiusdto.Canc
 	needsRefund := false
 	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		needsRefund = false
-		entry, err := f.getCompetitionEntryTx(ctx, tx, req.ReservationID)
+		entry, err := getCompetitionEntry(ctx, tx, req.ReservationID)
 		if err != nil {
 			return err
 		}
@@ -558,11 +769,7 @@ func (f *Facade) cancelCompetitionEntry(ctx context.Context, req bookiusdto.Canc
 		entry.Data.CommandIDs[req.CommandID] = true
 		entry.Data.UpdatedAt = f.now()
 		entry.Data.CancellationAudit = &models4bookius.CompetitionEntryCancellationAuditDbo{CommandID: req.CommandID, Origin: string(req.Origin), ActorReference: req.ActorReference, ActorAuthorityEvidence: req.AuthorityEvidence, Reason: req.Reason, CurrentTournamentVersion: validation.CurrentTournamentVersion, RegistrationLocked: validation.RegistrationLocked, RefundAuthorized: validation.RefundAuthorized, AuthoriserReference: validation.AuthoriserReference, AuthorityEvidence: validation.AuthorityEvidence, ValidatedAt: validation.ValidatedAt}
-		if validation.RefundAuthorized && entry.Data.Reservation.PaymentState == bookiusdto.CompetitionEntryPaymentPaid {
-			entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefundPending
-			entry.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryPending
-			needsRefund = true
-		}
+		needsRefund = validation.RefundAuthorized && requestCompetitionEntryRefund(ctx, entry.Data)
 		if err = deleteHeld(tx, ctx, entry.Data); err != nil {
 			return err
 		}
@@ -572,145 +779,87 @@ func (f *Facade) cancelCompetitionEntry(ctx context.Context, req bookiusdto.Canc
 		result = entry.Data.Reservation
 		return nil
 	})
-	if err != nil {
+	if err != nil || !needsRefund {
 		return result, err
 	}
-	if needsRefund {
-		if err = f.deliverCompetitionEntryRefund(ctx, req.ReservationID, "cancel:"+req.CommandID, ""); err != nil {
-			return result, err
-		}
-		return f.GetCompetitionEntryReservation(ctx, req.ReservationID)
-	}
-	return result, nil
+	return f.refundCompetitionEntry(ctx, result, "cancel:"+req.CommandID)
 }
 
-func (f *Facade) closeCompetitionEntry(ctx context.Context, commandID string, id bookiusdto.CompetitionEntryReservationID, cancel bool, refundOverrideReason string) (bookiusdto.CompetitionEntryReservation, error) {
-	now := f.now()
-	var result bookiusdto.CompetitionEntryReservation
-	var refundRef string
-	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		refundRef = ""
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if entry.Data.CommandIDs[commandID] {
-			result = entry.Data.Reservation
-			return nil
-		}
-		if !cancel && entry.Data.Reservation.State != bookiusdto.ReservationHeld && entry.Data.Reservation.State != bookiusdto.ReservationCheckout {
-			return ErrCompetitionEntryConflict
-		}
-		if !cancel && (entry.Data.Reservation.ExpiresAt == nil || entry.Data.Reservation.ExpiresAt.After(now)) {
-			return ErrCompetitionEntryConflict
-		}
-		if cancel && entry.Data.RegistrationLocked && strings.TrimSpace(refundOverrideReason) == "" {
-			return ErrCompetitionEntryLocked
-		}
-		entry.Data.CommandIDs[commandID] = true
-		entry.Data.Reservation.State = map[bool]bookiusdto.ReservationState{true: bookiusdto.ReservationCancelled, false: bookiusdto.ReservationExpired}[cancel]
-		entry.Data.Reservation.BookingRevision++
-		entry.Data.UpdatedAt = now
-		if entry.Data.Reservation.PaymentState == bookiusdto.CompetitionEntryPaymentPaid {
-			entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefundPending
-			refundRef = entry.Data.RefundReference
-		}
-		if err := deleteHeld(tx, ctx, entry.Data); err != nil {
-			return err
-		}
-		result = entry.Data.Reservation
-		return tx.Set(ctx, entry.Record)
-	})
-	if err != nil {
-		return result, err
-	}
-	if refundRef != "" {
-		if f.competitionEntry.Payments == nil {
-			return result, ErrCompetitionEntryUnavailable
-		}
-		if err := f.competitionEntry.Payments.RefundCompetitionEntry(ctx, "cancel:"+commandID, refundRef); err != nil {
-			return result, err
-		}
-		if result, err = f.completeCompetitionEntryRefund(ctx, id); err != nil {
-			return result, err
-		}
-	}
-	return result, nil
-}
-
-func (f *Facade) completeCompetitionEntryRefund(ctx context.Context, id bookiusdto.CompetitionEntryReservationID) (bookiusdto.CompetitionEntryReservation, error) {
-	var result bookiusdto.CompetitionEntryReservation
-	err := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if entry.Data.Reservation.PaymentState == bookiusdto.CompetitionEntryPaymentRefundPending {
-			entry.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefunded
-			entry.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryDelivered
-			entry.Data.Reservation.BookingRevision++
-			entry.Data.UpdatedAt = f.now()
-			if err := tx.Set(ctx, entry.Record); err != nil {
-				return err
-			}
-		}
-		result = entry.Data.Reservation
-		return nil
-	})
-	return result, err
-}
-
-func (f *Facade) deliverCompetitionEntryRefund(ctx context.Context, id bookiusdto.CompetitionEntryReservationID, attemptID, settlementID string) error {
+// deliverCompetitionEntryRefund asks the provider for one outstanding refund. It
+// does nothing if another request has delivered it.
+func (f *Facade) deliverCompetitionEntryRefund(ctx context.Context, id bookiusdto.CompetitionEntryReservationID, attemptID string) error {
 	if f.competitionEntry.Payments == nil {
 		return ErrCompetitionEntryUnavailable
 	}
-	entry := dal4bookius.NewCompetitionEntryReservationEntry(string(id))
-	if err := f.db.Get(ctx, entry.Record); err != nil {
+	entry, err := getCompetitionEntry(ctx, f.db, id)
+	if err != nil {
 		return err
 	}
-	if entry.Data.Reservation.RefundDelivery == bookiusdto.CompetitionEntryDeliveryDelivered {
+	refund, ok := findOutstandingRefund(entry.Data, attemptID)
+	if !ok {
 		return nil
 	}
-	if err := f.competitionEntry.Payments.RefundCompetitionEntry(ctx, attemptID, entry.Data.RefundReference); err != nil {
-		_ = f.markCompetitionEntryRefundFailed(ctx, id, err)
+	if refund.reference == "" {
+		return fmt.Errorf("%s: settlementID=%q", msgCompetitionEntryRefundUnknown, refund.settlementID)
+	}
+	if err := f.competitionEntry.Payments.RefundCompetitionEntry(ctx, attemptID, refund.reference); err != nil {
+		_ = f.updateCompetitionEntry(ctx, id, func(dbo *models4bookius.CompetitionEntryReservationDbo) error {
+			if _, ok := findOutstandingRefund(dbo, attemptID); !ok {
+				return nil // Delivered by a concurrent request.
+			}
+			if refund.settlementID == "" || !tracksOwnPayment(dbo) {
+				dbo.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryFailed
+			}
+			dbo.RefundLastError = err.Error()
+			return nil
+		})
 		return err
 	}
-	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		current, err := f.getCompetitionEntryTx(ctx, tx, id)
-		if err != nil {
-			return err
+	return f.updateCompetitionEntry(ctx, id, func(dbo *models4bookius.CompetitionEntryReservationDbo) error {
+		refunded := refund.settlementID == "" || !tracksOwnPayment(dbo)
+		if refund.settlementID != "" {
+			receipt := dbo.SettlementReceipts[refund.settlementID]
+			receipt.Completed, receipt.RefundReference = true, refund.reference
+			dbo.SettlementReceipts[refund.settlementID] = receipt
+			// While the state follows extra payments, it waits for all of them.
+			refunded = refunded && len(outstandingRefunds(dbo)) == 0
 		}
-		current.Data.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefunded
-		current.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryDelivered
-		current.Data.RefundLastError = ""
-		current.Data.Reservation.BookingRevision++
-		current.Data.UpdatedAt = f.now()
-		if settlementID != "" {
-			receipt := current.Data.SettlementReceipts[settlementID]
-			receipt.Completed = true
-			current.Data.SettlementReceipts[settlementID] = receipt
+		if refunded {
+			dbo.Reservation.PaymentState = bookiusdto.CompetitionEntryPaymentRefunded
+			dbo.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryDelivered
 		}
-		return tx.Set(ctx, current.Record)
+		if len(outstandingRefunds(dbo)) == 0 {
+			dbo.RefundLastError = ""
+		}
+		return nil
 	})
 }
 
-func (f *Facade) markCompetitionEntryRefundFailed(ctx context.Context, id bookiusdto.CompetitionEntryReservationID, refundErr error) error {
+// updateCompetitionEntry applies change to a stored reservation as its next
+// revision.
+func (f *Facade) updateCompetitionEntry(ctx context.Context, id bookiusdto.CompetitionEntryReservationID, change func(*models4bookius.CompetitionEntryReservationDbo) error) error {
 	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
+		entry, err := getCompetitionEntry(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		entry.Data.Reservation.RefundDelivery = bookiusdto.CompetitionEntryDeliveryFailed
-		entry.Data.RefundLastError = refundErr.Error()
+		if err = change(entry.Data); err != nil {
+			return err
+		}
 		entry.Data.Reservation.BookingRevision++
 		entry.Data.UpdatedAt = f.now()
 		return tx.Set(ctx, entry.Record)
 	})
 }
 
-func (f *Facade) getCompetitionEntryTx(ctx context.Context, tx dal.ReadwriteTransaction, id bookiusdto.CompetitionEntryReservationID) (dal4bookius.CompetitionEntryReservationEntry, error) {
+// isDeliveryOutstanding reports whether an external action still has to happen.
+func isDeliveryOutstanding(state bookiusdto.CompetitionEntryDeliveryState) bool {
+	return state == bookiusdto.CompetitionEntryDeliveryPending || state == bookiusdto.CompetitionEntryDeliveryFailed
+}
+
+func getCompetitionEntry(ctx context.Context, db dal.Getter, id bookiusdto.CompetitionEntryReservationID) (dal4bookius.CompetitionEntryReservationEntry, error) {
 	entry := dal4bookius.NewCompetitionEntryReservationEntry(string(id))
-	if err := tx.Get(ctx, entry.Record); err != nil {
+	if err := db.Get(ctx, entry.Record); err != nil {
 		if record.IsNotFound(err) {
 			return entry, ErrCompetitionEntryNotFound
 		}
@@ -728,36 +877,24 @@ func (f *Facade) getCompetitionEntryTx(ctx context.Context, tx dal.ReadwriteTran
 	return entry, nil
 }
 func (f *Facade) storeCheckout(ctx context.Context, id bookiusdto.CompetitionEntryReservationID, ref, url string) error {
-	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if entry.Data.ChargeReference != "" && entry.Data.ChargeReference != ref {
+	return f.updateCompetitionEntry(ctx, id, func(dbo *models4bookius.CompetitionEntryReservationDbo) error {
+		if dbo.ChargeReference != "" && dbo.ChargeReference != ref {
 			return ErrCompetitionEntryConflict
 		}
-		entry.Data.ChargeReference, entry.Data.CheckoutURL, entry.Data.UpdatedAt = ref, url, f.now()
-		entry.Data.Reservation.CheckoutOperation = bookiusdto.CompetitionEntryCheckoutReady
-		entry.Data.CheckoutLastError = ""
-		entry.Data.Reservation.BookingRevision++
-		return tx.Set(ctx, entry.Record)
+		dbo.ChargeReference, dbo.CheckoutURL, dbo.CheckoutLastError = ref, url, ""
+		dbo.Reservation.CheckoutOperation = bookiusdto.CompetitionEntryCheckoutReady
+		return nil
 	})
 }
 
 func (f *Facade) markCheckoutFailed(ctx context.Context, id bookiusdto.CompetitionEntryReservationID, attemptID string, checkoutErr error) error {
-	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if entry.Data.CheckoutAttemptID != attemptID {
+	return f.updateCompetitionEntry(ctx, id, func(dbo *models4bookius.CompetitionEntryReservationDbo) error {
+		if dbo.CheckoutAttemptID != attemptID {
 			return ErrCompetitionEntryConflict
 		}
-		entry.Data.Reservation.CheckoutOperation = bookiusdto.CompetitionEntryCheckoutFailed
-		entry.Data.CheckoutLastError = checkoutErr.Error()
-		entry.Data.Reservation.BookingRevision++
-		entry.Data.UpdatedAt = f.now()
-		return tx.Set(ctx, entry.Record)
+		dbo.Reservation.CheckoutOperation = bookiusdto.CompetitionEntryCheckoutFailed
+		dbo.CheckoutLastError = checkoutErr.Error()
+		return nil
 	})
 }
 
@@ -765,11 +902,13 @@ func (f *Facade) deliverCompetitionEntryConfirmation(ctx context.Context, id boo
 	if f.competitionEntry.ConfirmationSink == nil {
 		return ErrCompetitionEntryUnavailable
 	}
-	entry := dal4bookius.NewCompetitionEntryReservationEntry(string(id))
-	if err := f.db.Get(ctx, entry.Record); err != nil {
+	entry, err := getCompetitionEntry(ctx, f.db, id)
+	if err != nil {
 		return err
 	}
-	if entry.Data.Reservation.ConfirmationDelivery == bookiusdto.CompetitionEntryDeliveryDelivered {
+	// An entry cancelled or refunded before its confirmation got through must
+	// not be confirmed to its owner afterwards.
+	if entry.Data.Reservation.State != bookiusdto.ReservationConfirmed || entry.Data.Reservation.ConfirmationDelivery == bookiusdto.CompetitionEntryDeliveryDelivered {
 		return nil
 	}
 	if err := f.competitionEntry.ConfirmationSink.ConfirmCompetitionEntry(ctx, entry.Data.Reservation); err != nil {
@@ -780,21 +919,16 @@ func (f *Facade) deliverCompetitionEntryConfirmation(ctx context.Context, id boo
 }
 
 func (f *Facade) markCompetitionEntryConfirmationDelivery(ctx context.Context, id bookiusdto.CompetitionEntryReservationID, state bookiusdto.CompetitionEntryDeliveryState, deliveryErr error) error {
-	return f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		entry, err := f.getCompetitionEntryTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		entry.Data.Reservation.ConfirmationDelivery = state
-		entry.Data.ConfirmationLastError = ""
+	return f.updateCompetitionEntry(ctx, id, func(dbo *models4bookius.CompetitionEntryReservationDbo) error {
+		dbo.Reservation.ConfirmationDelivery = state
+		dbo.ConfirmationLastError = ""
 		if deliveryErr != nil {
-			entry.Data.ConfirmationLastError = deliveryErr.Error()
+			dbo.ConfirmationLastError = deliveryErr.Error()
 		}
-		entry.Data.Reservation.BookingRevision++
-		entry.Data.UpdatedAt = f.now()
-		return tx.Set(ctx, entry.Record)
+		return nil
 	})
 }
+
 func deleteHeld(tx dal.ReadwriteTransaction, ctx context.Context, dbo *models4bookius.CompetitionEntryReservationDbo) error {
 	target := dal4bookius.NewCompetitionEntryTargetEntry(dbo.TargetID)
 	if err := tx.Get(ctx, target.Record); err != nil {

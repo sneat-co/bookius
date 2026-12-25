@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -226,12 +226,8 @@ func (f *Facade) ResolveBookingTypeIDBySlug(ctx context.Context, spaceID, slug s
 	if info.Tombstoned || info.TargetKind != bookingTypeSlugTargetKind {
 		return "", ErrBookingTypeNotFound
 	}
-	target, err := f.GetBookingType(ctx, spaceID, info.TargetID)
-	if err != nil {
+	if _, err = f.GetBookingType(ctx, spaceID, info.TargetID); err != nil {
 		return "", err
-	}
-	if target.SpaceID != spaceID {
-		return "", ErrBookingTypeNotFound
 	}
 	return info.TargetID, nil
 }
@@ -313,17 +309,16 @@ type Booking struct {
 // anything. Two callers racing for the last unit of capacity on the same
 // slot will serialize through the transaction — exactly one succeeds.
 //
+// The request must have been validated by the caller.
+//
 // This MVP always confirms a booking immediately when capacity allows,
 // regardless of the BookingType's ConfirmationMode; a manual-approval
 // workflow (state "requested" not consuming capacity until approved) is
 // forward-compatible with the persisted model but out of this task's scope.
 func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (Booking, error) {
-	if err := req.validate(); err != nil {
-		return Booking{}, err
-	}
 	now := f.now()
 	id := f.newID()
-	if len(req.RequestID) >= 32 && len(req.RequestID) <= 200 {
+	if isPrivateRequestID(req.RequestID) {
 		id = calendarBookingID(req)
 		if req.fingerprint == "" {
 			req.fingerprint = bookingFingerprint(req)
@@ -376,18 +371,10 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 			rateRecord = rate.Record
 		}
 		if bookingType.Data.PublicHandle != "" {
-			allowed := false
-			duration := req.RequestedSlot.End.Sub(req.RequestedSlot.Start)
-			for _, slot := range publicSlots(*bookingType.Data, int(duration/time.Minute)) {
-				if slot.Start.Equal(req.RequestedSlot.Start) && slot.End.Equal(req.RequestedSlot.End) && slot.Start.After(now) {
-					allowed = true
-					req.RequestedSlot.Timezone = bookingType.Data.Timezone
-					break
-				}
-			}
-			if !allowed {
+			if !isPublishedSlot(*bookingType.Data, req.RequestedSlot, now) {
 				return validation.NewErrBadRequestFieldValue("requestedSlot", "select a published future slot")
 			}
+			req.RequestedSlot.Timezone = bookingType.Data.Timezone
 		}
 		var calendarRecord record.Record
 		if req.calendar == nil && bookingType.Data.OwnerUserID != "" && !req.emailHold {
@@ -434,7 +421,7 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 			}
 			locks = append(locks, lockWrite{entry: lock, isNew: newLock})
 
-			clash, err := f.overlappingBooking(ctx, tx, req.SpaceID, req.BookingTypeID, req.RequestedSlot)
+			clash, err := overlappingBooking(ctx, tx, req.SpaceID, req.BookingTypeID, id, req.RequestedSlot, now)
 			if err != nil {
 				return err
 			}
@@ -452,19 +439,9 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 			newTarget = true
 			target.Data.BookingTypeID = req.BookingTypeID
 			target.Data.Capacity = bookingType.Data.Capacity
-			target.Data.OccupiedBookings = map[string]bool{}
 		}
-		if target.Data.OccupiedBookings == nil {
-			target.Data.OccupiedBookings = map[string]bool{}
-		}
-		for occupiedID := range target.Data.OccupiedBookings {
-			held := dal4bookius.NewBookingEntry(spaceID, occupiedID)
-			if err := tx.Get(ctx, held.Record); err != nil {
-				return err
-			}
-			if held.Data.State == models4bookius.BookingStateAwaitingConfirmation && !held.Data.HoldUntil.After(now) {
-				delete(target.Data.OccupiedBookings, occupiedID)
-			}
+		if err := releaseExpiredHolds(ctx, tx, spaceID, target.Data, now); err != nil {
+			return err
 		}
 		if len(target.Data.OccupiedBookings) >= target.Data.Capacity {
 			return ErrBookingSlotFull
@@ -530,6 +507,33 @@ func (f *Facade) reserveBooking(ctx context.Context, req CreateBookingRequest) (
 		return nil
 	})
 	return result, err
+}
+
+// isPrivateRequestID reports whether a retry identifier is long enough to be
+// unguessable, so that it may name a booking.
+func isPrivateRequestID(id string) bool { return len(id) >= 32 && len(id) <= 200 }
+
+// isExpiredHold reports whether a booking waited for its email confirmation too
+// long to keep occupying its slot.
+func isExpiredHold(b *models4bookius.BookingDbo, now time.Time) bool {
+	return b.State == models4bookius.BookingStateAwaitingConfirmation && !b.HoldUntil.After(now)
+}
+
+// releaseExpiredHolds frees the capacity of holds nobody confirmed in time.
+func releaseExpiredHolds(ctx context.Context, tx dal.ReadwriteTransaction, spaceID string, target *models4bookius.BookingSlotTargetDbo, now time.Time) error {
+	if target.OccupiedBookings == nil {
+		target.OccupiedBookings = map[string]bool{}
+	}
+	for id := range target.OccupiedBookings {
+		held := dal4bookius.NewBookingEntry(spaceID, id)
+		if err := tx.Get(ctx, held.Record); err != nil {
+			return fmt.Errorf("get booking holding the slot: %w", err)
+		}
+		if isExpiredHold(held.Data, now) {
+			delete(target.OccupiedBookings, id)
+		}
+	}
+	return nil
 }
 
 // GetBooking loads a booking within its owning space.
@@ -600,11 +604,11 @@ func (f *Facade) CancelBooking(ctx context.Context, spaceID, id string) error {
 		if entry.Data.SpaceID != spaceID {
 			return ErrBookingNotFound
 		}
-		if entry.Data.CalendarEventID != "" {
-			return ErrCalendarPending
-		}
 		if entry.Data.State == models4bookius.BookingStateCancelled {
 			return nil
+		}
+		if entry.Data.CalendarEventID != "" {
+			return ErrCalendarPending
 		}
 
 		targetKey := bookingSlotTargetKey(entry.Data.BookingTypeID, entry.Data.RequestedSlot)
@@ -795,7 +799,7 @@ func writeBookingTypeLocks(ctx context.Context, tx dal.ReadwriteTransaction, loc
 }
 
 // overlappingBooking reports whether any live booking on this booking type
-// already covers part of the requested window.
+// other than ownID already covers part of the requested window.
 //
 // This read does NOT join the transaction's read set on Firestore — see
 // writeBookingTypeLocks for why, and for the contention document that makes the
@@ -810,8 +814,8 @@ func writeBookingTypeLocks(ctx context.Context, tx dal.ReadwriteTransaction, loc
 // types. FOLLOW-UP: narrow this to a bookingTypeID + slot-range query once the
 // fleet can reliably deploy the composite index it needs; that is a known gap
 // today, which is why it is not done here.
-func (f *Facade) overlappingBooking(
-	ctx context.Context, tx dal.ReadwriteTransaction, spaceID, bookingTypeID string, slot models4bookius.BookingSlot,
+func overlappingBooking(
+	ctx context.Context, tx dal.ReadwriteTransaction, spaceID, bookingTypeID, ownID string, slot models4bookius.BookingSlot, now time.Time,
 ) (bool, error) {
 	clashes, err := listBookingsWith(ctx, tx, spaceID, func(b *models4bookius.BookingDbo) bool {
 		if b.BookingTypeID != bookingTypeID {
@@ -819,20 +823,17 @@ func (f *Facade) overlappingBooking(
 		}
 		// Half-open [start, end): windows that merely touch do not overlap, so
 		// an 18:00-21:00 hold leaves 21:00 free.
-		return (b.State != models4bookius.BookingStateAwaitingConfirmation || b.HoldUntil.After(f.now())) && b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End)
+		return !isExpiredHold(b, now) && b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End)
 	})
 	if err != nil {
 		return false, fmt.Errorf("check overlapping bookings: %w", err)
 	}
-	return len(clashes) > 0, nil
+	return slices.ContainsFunc(clashes, func(b Booking) bool { return b.ID != ownID }), nil
 }
 
 func listBookingsWith(
 	ctx context.Context, executor dal.QueryExecutor, spaceID string, keep func(*models4bookius.BookingDbo) bool,
 ) ([]Booking, error) {
-	if err := ValidateBookingSpaceID(spaceID); err != nil {
-		return nil, err
-	}
 	q := dal.From(dal.NewCollectionRef(const4bookius.BookingsCollection, "", dal4bookius.BookingRootKey(spaceID))).
 		NewQuery().
 		SelectIntoRecord(func() record.Record {
@@ -857,8 +858,8 @@ func listBookingsWith(
 		id, _ := rec.Key().ID.(string)
 		out = append(out, Booking{ID: id, BookingDbo: *dbo})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].RequestedSlot.Start.Before(out[j].RequestedSlot.Start)
+	slices.SortStableFunc(out, func(a, b Booking) int {
+		return a.RequestedSlot.Start.Compare(b.RequestedSlot.Start)
 	})
 	return out, nil
 }

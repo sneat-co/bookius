@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
-	"github.com/sneat-co/bookius/backend/dal4bookius"
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	"github.com/strongo/validation"
 )
@@ -143,35 +142,31 @@ func (f *Facade) sendBookingConfirmations(ctx context.Context, t BookingType, b 
 func (f *Facade) sendConfirmationRecipient(ctx context.Context, t BookingType, b Booking, role, email string, allowDuplicateRisk bool) error {
 	attempt := capability()
 	send := false
-	e := f.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+	e := f.updateBooking(ctx, b.SpaceID, b.ID, func(dbo *models4bookius.BookingDbo) (bool, error) {
 		send = false
-		r := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
-		if e := tx.Get(ctx, r.Record); e != nil {
-			return e
+		if dbo.State != models4bookius.BookingStateConfirmed && (role != "verification" || dbo.State != models4bookius.BookingStateAwaitingConfirmation) {
+			return false, nil
 		}
-		if r.Data.State != models4bookius.BookingStateConfirmed && (role != "verification" || r.Data.State != models4bookius.BookingStateAwaitingConfirmation) {
-			return nil
+		if dbo.ConfirmationEmails == nil {
+			dbo.ConfirmationEmails = map[string]models4bookius.ConfirmationEmailDelivery{}
 		}
-		if r.Data.ConfirmationEmails == nil {
-			r.Data.ConfirmationEmails = map[string]models4bookius.ConfirmationEmailDelivery{}
-		}
-		v := r.Data.ConfirmationEmails[role]
+		v := dbo.ConfirmationEmails[role]
 		if v.State == "accepted" {
-			return nil
+			return false, nil
 		}
 		if v.State == "sending" {
 			if v.StartedAt.Add(90 * time.Second).After(f.now()) {
-				return nil
+				return false, nil
 			}
 			v.State = "uncertain"
 		}
 		if v.State == "uncertain" && !allowDuplicateRisk {
-			r.Data.ConfirmationEmails[role] = v
-			return tx.Set(ctx, r.Record)
+			dbo.ConfirmationEmails[role] = v
+			return true, nil
 		}
-		r.Data.ConfirmationEmails[role] = models4bookius.ConfirmationEmailDelivery{State: "sending", Attempt: attempt, StartedAt: f.now()}
+		dbo.ConfirmationEmails[role] = models4bookius.ConfirmationEmailDelivery{State: "sending", Attempt: attempt, StartedAt: f.now()}
 		send = true
-		return tx.Set(ctx, r.Record)
+		return true, nil
 	})
 	if e != nil || !send {
 		return e
@@ -219,19 +214,15 @@ func (f *Facade) sendConfirmationRecipient(ctx context.Context, t BookingType, b
 	}
 	finalCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer finish()
-	return f.db.RunReadwriteTransaction(finalCtx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		r := dal4bookius.NewBookingEntry(b.SpaceID, b.ID)
-		if e := tx.Get(ctx, r.Record); e != nil {
-			return e
-		}
-		v := r.Data.ConfirmationEmails[role]
+	return f.updateBooking(finalCtx, b.SpaceID, b.ID, func(dbo *models4bookius.BookingDbo) (bool, error) {
+		v := dbo.ConfirmationEmails[role]
 		if v.Attempt != attempt {
-			return nil
+			return false, nil
 		}
 		v.State = state
 		v.ProviderID = providerID
-		r.Data.ConfirmationEmails[role] = v
-		return tx.Set(ctx, r.Record)
+		dbo.ConfirmationEmails[role] = v
+		return true, nil
 	})
 }
 

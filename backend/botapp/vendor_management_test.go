@@ -3,9 +3,11 @@ package botapp
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/sneat-co/bookius/backend/facade4bookius"
+	botcontract "github.com/sneat-co/sneat-ext-contracts/bookius/botapp"
 	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
@@ -37,5 +39,17 @@ func TestFacadeVendorManagementService_UsesDeliverySafeView(t *testing.T) {
 	}
 	if !view.PaymentsConfigured {
 		t.Fatalf("PaymentsConfigured = false after setting token: %+v", view)
+	}
+}
+
+func TestFacadeVendorManagementService_UnknownBot(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service := NewFacadeVendorManagementService(facade4bookius.NewFacade(sneatcoretesting.NewMemoryDB(), facade4bookius.Options{}))
+	if view, err := service.GetVendorBotView(ctx, "Missing"); !errors.Is(err, facade4bookius.ErrVendorBotNotFound) || view != (botcontract.VendorBotView{}) {
+		t.Fatalf("view = %+v, %v", view, err)
+	}
+	if err := service.SetProviderToken(ctx, "Missing", "STRIPE"); !errors.Is(err, facade4bookius.ErrVendorBotNotFound) {
+		t.Fatalf("SetProviderToken: %v", err)
 	}
 }

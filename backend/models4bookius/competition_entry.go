@@ -23,9 +23,16 @@ type CompetitionEntryRequestDbo struct {
 	Fingerprint   string `json:"fingerprint" firestore:"fingerprint"`
 }
 
+// CompetitionEntrySettlementReceiptDbo records a processed settlement. It stays
+// incomplete while the payment it reports still has to be refunded.
 type CompetitionEntrySettlementReceiptDbo struct {
 	Fingerprint string `json:"fingerprint" firestore:"fingerprint"`
 	Completed   bool   `json:"completed" firestore:"completed"`
+	// RefundReference is set for an extra payment: one that did not confirm the
+	// entry and is refunded on its own. Receipts of extra payments stored before
+	// this field existed lack it: theirs was written over the RefundReference of
+	// the reservation, the latest one winning.
+	RefundReference string `json:"refundReference,omitempty" firestore:"refundReference,omitempty"`
 }
 
 type CompetitionEntryCancellationAuditDbo struct {
@@ -46,14 +53,16 @@ type CompetitionEntryCancellationAuditDbo struct {
 // never payment credentials. Settlement and command IDs make delivery replay
 // safe without relying on browser state.
 type CompetitionEntryReservationDbo struct {
-	Reservation           bookiusdto.CompetitionEntryReservation          `json:"reservation" firestore:"reservation"`
-	PayerReference        string                                          `json:"payerReference" firestore:"payerReference"`
-	TargetID              string                                          `json:"targetID" firestore:"targetID"`
-	RequiresApproval      bool                                            `json:"requiresApproval" firestore:"requiresApproval"`
-	RegistrationLocked    bool                                            `json:"registrationLocked" firestore:"registrationLocked"`
-	CheckoutAttemptID     string                                          `json:"checkoutAttemptID,omitempty" firestore:"checkoutAttemptID,omitempty"`
-	ChargeReference       string                                          `json:"chargeReference,omitempty" firestore:"chargeReference,omitempty"`
-	CheckoutURL           string                                          `json:"checkoutURL,omitempty" firestore:"checkoutURL,omitempty"`
+	Reservation        bookiusdto.CompetitionEntryReservation `json:"reservation" firestore:"reservation"`
+	PayerReference     string                                 `json:"payerReference" firestore:"payerReference"`
+	TargetID           string                                 `json:"targetID" firestore:"targetID"`
+	RequiresApproval   bool                                   `json:"requiresApproval" firestore:"requiresApproval"`
+	RegistrationLocked bool                                   `json:"registrationLocked" firestore:"registrationLocked"`
+	CheckoutAttemptID  string                                 `json:"checkoutAttemptID,omitempty" firestore:"checkoutAttemptID,omitempty"`
+	ChargeReference    string                                 `json:"chargeReference,omitempty" firestore:"chargeReference,omitempty"`
+	CheckoutURL        string                                 `json:"checkoutURL,omitempty" firestore:"checkoutURL,omitempty"`
+	// RefundReference refunds the payment that confirmed the entry. In records
+	// stored before receipts had their own it may be that of an extra payment.
 	RefundReference       string                                          `json:"refundReference,omitempty" firestore:"refundReference,omitempty"`
 	CheckoutLastError     string                                          `json:"checkoutLastError,omitempty" firestore:"checkoutLastError,omitempty"`
 	ConfirmationLastError string                                          `json:"confirmationLastError,omitempty" firestore:"confirmationLastError,omitempty"`

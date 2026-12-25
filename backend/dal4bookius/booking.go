@@ -20,43 +20,27 @@ type BookingEntry = record.DataWithID[string, *models4bookius.BookingDbo]
 type BookingSlotTargetEntry = record.DataWithID[string, *models4bookius.BookingSlotTargetDbo]
 
 // NewBookingTypeEntry builds an empty booking-type entry for the given ID.
-func NewBookingTypeEntry(spaceID, id string) (entry BookingTypeEntry) {
-	key := record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingTypesCollection, id)
-	entry.ID, entry.FullID, entry.Key = id, spaceID+":"+id, key
-	entry.Data = new(models4bookius.BookingTypeDbo)
-	entry.Record = record.NewRecordWithData(key, entry.Data)
-	return
+func NewBookingTypeEntry(spaceID, id string) BookingTypeEntry {
+	return newEntry(id, spaceID+":"+id, record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingTypesCollection, id), new(models4bookius.BookingTypeDbo))
 }
 
 // NewBookingEntry builds an empty booking entry for the given ID.
-func NewBookingEntry(spaceID, id string) (entry BookingEntry) {
-	key := record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingsCollection, id)
-	entry.ID, entry.FullID, entry.Key = id, spaceID+":"+id, key
-	entry.Data = new(models4bookius.BookingDbo)
-	entry.Record = record.NewRecordWithData(key, entry.Data)
-	return
+func NewBookingEntry(spaceID, id string) BookingEntry {
+	return newEntry(id, spaceID+":"+id, record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingsCollection, id), new(models4bookius.BookingDbo))
 }
 
 // NewBookingSlotTargetEntry builds an empty slot-target entry for the given
 // composite key (see BookingSlotTargetKey).
-func NewBookingSlotTargetEntry(spaceID, compositeKey string) (entry BookingSlotTargetEntry) {
-	key := record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingSlotTargetsCollection, compositeKey)
-	entry.ID, entry.FullID, entry.Key = compositeKey, spaceID+":"+compositeKey, key
-	entry.Data = new(models4bookius.BookingSlotTargetDbo)
-	entry.Record = record.NewRecordWithData(key, entry.Data)
-	return
+func NewBookingSlotTargetEntry(spaceID, compositeKey string) BookingSlotTargetEntry {
+	return newEntry(compositeKey, spaceID+":"+compositeKey, record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingSlotTargetsCollection, compositeKey), new(models4bookius.BookingSlotTargetDbo))
 }
 
 // BookingTypeLockEntry is the per-booking-type contention entry.
 type BookingTypeLockEntry = record.DataWithID[string, *models4bookius.BookingTypeLockDbo]
 
 // NewBookingTypeLockEntry builds the contention entry for one booking type.
-func NewBookingTypeLockEntry(spaceID, bookingTypeID string) (entry BookingTypeLockEntry) {
-	key := record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingTypeLocksCollection, bookingTypeID)
-	entry.ID, entry.FullID, entry.Key = bookingTypeID, spaceID+":"+bookingTypeID, key
-	entry.Data = new(models4bookius.BookingTypeLockDbo)
-	entry.Record = record.NewRecordWithData(key, entry.Data)
-	return
+func NewBookingTypeLockEntry(spaceID, bookingTypeID string) BookingTypeLockEntry {
+	return newEntry(bookingTypeID, spaceID+":"+bookingTypeID, record.NewKeyWithParentAndID(BookingRootKey(spaceID), const4bookius.BookingTypeLocksCollection, bookingTypeID), new(models4bookius.BookingTypeLockDbo))
 }
 
 // BookingRootKey owns business bookings, occupancy and locks within one space.

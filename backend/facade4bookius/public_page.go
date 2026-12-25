@@ -10,7 +10,7 @@ import (
 	"github.com/sneat-co/bookius/backend/models4bookius"
 	"github.com/strongo/validation"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -151,14 +151,17 @@ func (f *Facade) GetPublicPage(ctx context.Context, handle string, requestedDura
 		return PublicPage{}, validation.NewErrBadRequestFieldValue("durationMinutes", "select a supported duration")
 	}
 	page := PublicPage{EmailConfirmationEnabled: f.confirmationEmail != nil, Handle: handle, DisplayName: typ.Title, DurationMinutes: duration, DurationOptions: publicDurationOptions(typ.BookingTypeDbo), Timezone: typ.Timezone, Slots: []models4bookius.BookingSlot{}}
-	bookings, err := f.listBookings(ctx, typ.SpaceID, func(b *models4bookius.BookingDbo) bool { return b.BookingTypeID == typ.ID })
+	now := f.now()
+	bookings, err := f.listBookings(ctx, typ.SpaceID, func(b *models4bookius.BookingDbo) bool {
+		return b.BookingTypeID == typ.ID && !isExpiredHold(b, now)
+	})
 	if err != nil {
 		return PublicPage{}, err
 	}
 	allSlots := publicSlots(typ.BookingTypeDbo, duration)
 	slots := make([]models4bookius.BookingSlot, 0, len(allSlots))
 	for _, slot := range allSlots {
-		if slot.Start.After(f.now()) {
+		if slot.Start.After(now) {
 			slots = append(slots, slot)
 		}
 	}
@@ -175,19 +178,9 @@ func (f *Facade) GetPublicPage(ctx context.Context, handle string, requestedDura
 		}
 	}
 	for _, slot := range slots {
-		if !slot.Start.After(f.now()) || conflictsCalendar(slot, busy) {
-			continue
-		}
-		occupied := false
-		for _, b := range bookings {
-			if b.State == models4bookius.BookingStateAwaitingConfirmation && !b.HoldUntil.After(f.now()) {
-				continue
-			}
-			if b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End) {
-				occupied = true
-				break
-			}
-		}
+		occupied := conflictsCalendar(slot, busy) || slices.ContainsFunc(bookings, func(b Booking) bool {
+			return b.RequestedSlot.Start.Before(slot.End) && slot.Start.Before(b.RequestedSlot.End)
+		})
 		if !occupied {
 			page.Slots = append(page.Slots, slot)
 		}
@@ -219,20 +212,22 @@ func (f *Facade) OwnerBookings(ctx context.Context, owner, handle string) ([]Boo
 // default as well so existing clients and profiles keep their original contract.
 func publicDurationOptions(typ models4bookius.BookingTypeDbo) []int {
 	options := []int{10, 15, 20, 30, 60}
-	for _, duration := range options {
-		if duration == typ.DurationMinutes {
-			return options
-		}
+	if slices.Contains(options, typ.DurationMinutes) {
+		return options
 	}
 	return append(options, typ.DurationMinutes)
 }
 func publicDurationAllowed(typ models4bookius.BookingTypeDbo, duration int) bool {
-	for _, allowed := range publicDurationOptions(typ) {
-		if duration == allowed && duration > 0 {
-			return true
-		}
-	}
-	return false
+	return duration > 0 && slices.Contains(publicDurationOptions(typ), duration)
+}
+
+// isPublishedSlot reports whether slot is one the page offers and has not begun.
+func isPublishedSlot(typ models4bookius.BookingTypeDbo, slot models4bookius.BookingSlot, now time.Time) bool {
+	return slot.Start.After(now) && slices.ContainsFunc(
+		publicSlots(typ, int(slot.End.Sub(slot.Start)/time.Minute)),
+		func(published models4bookius.BookingSlot) bool {
+			return published.Start.Equal(slot.Start) && published.End.Equal(slot.End)
+		})
 }
 
 // Adjacent legacy slots describe continuous published availability. Generate
@@ -241,8 +236,7 @@ func publicSlots(typ models4bookius.BookingTypeDbo, duration int) []models4booki
 	if !publicDurationAllowed(typ, duration) {
 		return nil
 	}
-	slots := append([]models4bookius.BookingSlot(nil), typ.AllowedSlots...)
-	sort.Slice(slots, func(i, j int) bool { return slots[i].Start.Before(slots[j].Start) })
+	slots := slices.SortedFunc(slices.Values(typ.AllowedSlots), func(a, b models4bookius.BookingSlot) int { return a.Start.Compare(b.Start) })
 	var windows []models4bookius.BookingSlot
 	for _, slot := range slots {
 		if len(windows) > 0 && !slot.Start.After(windows[len(windows)-1].End) {

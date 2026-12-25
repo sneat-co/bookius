@@ -2,7 +2,6 @@
 package api4bookius
 
 import (
-	"encoding/json"
 	"errors"
 	"github.com/sneat-co/bookius/backend/facade4bookius"
 	"github.com/sneat-co/bookius/backend/googlecalendar"
@@ -33,8 +32,7 @@ func (h Handler) googleCalendar(w http.ResponseWriter, r *http.Request) {
 		WriteCalendar     string   `json:"writeCalendar"`
 		ConflictCalendars []string `json:"conflictCalendars"`
 	}
-	if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); e != nil {
-		writeError(w, 400, "invalid calendar settings")
+	if !readBody(w, r, 16<<10, &body, "invalid calendar settings") {
 		return
 	}
 	f, e := h.getFacade(r.Context())
